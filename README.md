@@ -4,109 +4,116 @@
 
 # CLEAVE — ...or C LEAVE?
 
-A complete point-and-click word game in a print shop. You are Elias,
-Master Printer: nine lines arrive solid, their letters fixed and never
-moving — only the spaces do. Click a gap between two letters to drop a
-space in, click it again to take it out, and PRINT each reading on the
-card before the ink runs dry. Every line hides two or three readings;
-a stray — real words nobody asked for — pays +25. Three acts, nine
-lines, one night.
+A point-and-click word game set in a print shop. You play Elias, the
+Master Printer, on a night when nine lines of type arrive set solid:
+the letters are fixed and never move — only the spaces do. Drop a
+space into a gap between two letters, pull it back out again, and
+PRINT every reading the card asks for before the ink runs dry. Each
+line reads two or three ways, and a stray — a real reading nobody
+asked for — pays +25. Three acts, nine lines, one night.
 
 ## How to play
 
-1. **Click a gap** between two letters to put a space in, click it
-   again to take it out. Arrow keys move, Space drops a space in or out.
-2. **Read the marks**: every chunk shows ✓ WORD or ✗ NOT A WORD as you go.
-3. **PRINT** (Enter, or click the press) when the line reads as an
-   answer on the card. Each print costs a drop of ink.
-4. **PEEK** (H, or click the ink pot) to reveal a hint for 1 ink.
-5. **CLEAR** (⌫, or click the type case) to wipe the spaces off a line.
-6. **Clear the card** before the ink runs dry. Three acts, nine lines
-   a night.
+1. **Work the gaps.** Click between two letters to slip a space in;
+   click again to pull it back out. Arrow keys move the cursor, Space
+   drops a space in or out.
+2. **Mind the marks.** Every chunk is flagged as you go: ✓ WORD when
+   it is a word, ✗ NOT A WORD when it is not.
+3. **PRINT** (Enter, or click the press) once the line spells an
+   answer on the card. One print costs one drop of ink.
+4. **PEEK** (H, or click the ink pot) to reveal a hint, also 1 ink.
+5. **CLEAR** (⌫, or click the type case) to wipe a line's spaces off.
+6. **Finish the card** before the ink runs dry. Three acts, nine
+   lines a night.
 
-The print shop answers back too: the press prints, the ink pot peeks,
-the type case clears — and the printer's tray holds a composing stick
-(clears) and an ink bottle (peeks, its fill tracking the ink left).
+The shop itself answers back: the press prints, the ink pot peeks,
+the type case clears. The printer's tray holds two tools — a
+composing stick, which clears, and an ink bottle, which peeks and
+whose fill shows the ink you have left.
 
 ## The story behind the puzzle
 
-Elias has run the shop for forty years and he only ever says one
-thing to a new hand: "THE LETTERS NEVER MOVE. ONLY THE SPACES DO."
-Each line is a single string of type that reads more than one way —
-NOWHERE is also NOW HERE and NO WHERE; TOGETHER is also TO GET HER.
-The card tells you what the night asks for; the press log remembers
-what you set; the type case remembers what you filed. A clean night —
-every reading set, no misprints — is a Master Printer's night.
+Elias has run the shop for forty years, and he says exactly one thing
+to every new hand: "THE LETTERS NEVER MOVE. ONLY THE SPACES DO." A
+line is one string of type that reads more than one way — NOWHERE is
+also NOW HERE and NO WHERE, TOGETHER is also TO GET HER. The card
+says what the night asks for, the press log remembers what you set,
+and the type case remembers what you filed. A clean night — every
+reading set, no misprints — is a Master Printer's night.
 
 ## Counts
 
 - 9 lines · 3 acts · 20 readings
-- Best possible night: 4,400 (readings 2,950 + ink 1,000 + clean 450)
-- Seed 1740 — deterministic: the same seed always deals the same
-  lines, readings and staging.
+- A perfect night scores 4,400: readings 2,950, ink left 1,000,
+  clean proof 450.
+- Seed 1740, fully deterministic — the same seed always deals the
+  same lines, the same readings, the same staging.
 
 ## Controls
 
-| Input | Action |
+| Input | Does what |
 |---|---|
-| Click a gap | Space in / out |
-| ← → | Move the cursor |
-| Space | Space in / out |
-| Enter | Print |
-| H | Peek (1 ink) |
-| ⌫ | Clear the line |
-| Click the press | Print |
-| Click the ink pot / ink bottle | Peek (1 ink) |
-| Click the type case / composing stick | Clear the line |
-| ? | Rules |
-| M | Mute |
+| Click a gap | Slip a space in / pull it out |
+| ← → | Walk the cursor along the line |
+| Space | Slip a space in / pull it out |
+| Enter | Print the line |
+| H | Peek (costs 1 ink) |
+| ⌫ | Wipe the line's spaces off |
+| Click the press | Print the line |
+| Click the ink pot / ink bottle | Peek (costs 1 ink) |
+| Click the type case / composing stick | Wipe the line's spaces off |
+| ? | Show the rules |
+| M | Mute the sound |
 
-The title screen is Start Tonight's Run, How to Play, the demo box and
-the type case — there are no saved runs and no Continue, and no map,
-challenges or options screens.
+The title screen offers Start Tonight's Run, How to Play, a demo box
+and the type case. There are no saved runs and no Continue button, and
+no map, challenge or options screens.
 
 ## Screenshots
 
-All four are real renders of the game itself (seed 1740): the cover
-freezes line 4 mid-night, the results shot is the end of a full night
-the game played out — nothing on screen was typed in by hand.
+Four real renders of the game itself, all at seed 1740: the cover
+catches line 4 in the middle of the night, and the results shot is
+the end of a full night the game played through — nothing visible was
+typed in by hand.
 
 1. `1-cover.jpg` — the cover poster: the print shop, Elias and his
    dialogue, three labelled hotspots (press, type case, ink pot), the
-   printer's tray with composing stick + ink bottle, line 4 ALONGSIDE
-   2/3 set with the cursor in the split gap, proof "ALONG SIDE",
-   SET +150, score 1,470, ink 3 left.
+   printer's tray with composing stick and ink bottle, line 4
+   ALONGSIDE 2/3 set with the cursor sitting in the split gap, proof
+   "ALONG SIDE", SET +150, score 1,470, ink 3 left.
 2. `2-proofs.jpg` — the title screen: CLEAVE ...or C LEAVE?, the
-   NOWHERE demo three ways, how to play, scoring, and the type case
-   (12 of 20 readings filed, best 4,310 · Master Printer).
-3. `3-signature.jpg` — the signature mechanic: line 1 NOWHERE 3/3,
-   LINE CLEARED +430, proof "NO WHERE", ink 2 left.
-4. `4-progress.jpg` — progression: the results sheet, 4,310 of 4,400
-   possible, Master Printer, 20/20 readings, 9/9 lines, 0 strays,
-   1 misprint, 24 ink saved, +8 new in the case.
+   NOWHERE demo shown three ways, how to play, the scoring table,
+   and the type case (12 of 20 readings filed, best 4,310 · Master
+   Printer).
+3. `3-signature.jpg` — the signature mechanic at work: line 1
+   NOWHERE 3/3, LINE CLEARED +430, proof "NO WHERE", ink 2 left.
+4. `4-progress.jpg` — the night's end: the results sheet, 4,310 of
+   4,400 possible, Master Printer, 20/20 readings, 9/9 lines,
+   0 strays, 1 misprint, 24 ink saved, +8 new in the case.
 
 ## Judge criteria — where each one is answered
 
-1. **Complete point-and-click game** — shot 1 shows it all at once:
-   a painted print-shop scene, Elias the Master Printer, three
-   labelled hotspots that work (the press prints, the ink pot peeks,
-   the type case clears), Elias's dialogue line carrying the twist,
-   and the printer's tray inventory with composing stick + ink bottle.
-   Every one of the 20 readings is completable: a reading only sets
-   when the line really reads that way, and a misprint costs ink.
+1. **Complete point-and-click game** — shot 1 shows the whole brief
+   in one frame: a painted print-shop scene, Elias the Master
+   Printer, three labelled hotspots that genuinely work (the press
+   prints, the ink pot peeks, the type case clears), Elias's
+   dialogue line carrying the twist, and the printer's tray with
+   composing stick + ink bottle. All 20 readings are completable: a
+   reading only sets when the line truly reads that way, and a
+   misprint costs ink.
 2. **Fun and depth** — nine lines that each read two or three ways,
-   solved from the card's clues rather than by trying everything;
+   solved from the card's clues instead of by trying everything;
    strays pay for readings nobody asked for; ink is the real clock
-   (every print and peek spends it); a clean night pays +50 and the
-   ink left pays +40 a drop.
-3. **Feel and polish** — click or keyboard for every action; hotspots
-   in the scene do the same jobs as the buttons; ✓ WORD / ✗ NOT A WORD
-   marks answer every space as you place it; the press log and the
-   card keep the night visible at all times.
+   (every print and peek spends it); a clean night pays +50 and each
+   drop of ink left pays +40.
+3. **Feel and polish** — mouse or keyboard for every action; the
+   scene's hotspots do the same jobs as the buttons; ✓ WORD /
+   ✗ NOT A WORD marks answer each space as you place it; the press
+   log and the card keep the whole night visible at all times.
 4. **Look and originality** — paper ephemera: cream ledger panels,
-   almanac notes, ink-navy type, one red accent; a hand-painted
+   almanac notes, ink-navy type, a single red accent; a hand-painted
    print shop (screw press, type case, ink pot, paper stack) and an
-   original Master Printer, no borrowed names, art or levels.
+   original Master Printer, with no borrowed names, art or levels.
 5. **Structure** — `game/src/` is split by job and named for it:
    `config.js` (data + tuning), `random.js` (seeded RNG), `state.js`
    (game model), `render.js` (canvas painting), `input.js` (mouse +
@@ -118,24 +125,25 @@ Static HTML/CSS/JS under `game/` — `index.html`, `style.css` and
 `src/` (`config.js` data + tuning, `random.js` seeded RNG, `state.js`
 game model, `render.js` canvas painting, `input.js` mouse + keyboard,
 `shots.js` staging hooks, `main.js` loop + headless autotest). No
-network, no external fonts or assets; everything is drawn in code.
-Deterministic: seeded RNG (seed 1740), fixed timestep, frozen staging
-frames — two captures of the same shot are byte-identical.
+network calls, no external fonts or assets; everything on screen is
+drawn in code. Deterministic throughout: seeded RNG (seed 1740),
+fixed timestep, frozen staging frames — two captures of the same shot
+come out byte-identical.
 
 Play it: `node serve.ts`, then open http://localhost:8080.
-Headless play-test: `?autotest=win` / `?autotest=lose` drives the real
+Headless play-test: `?autotest=win` / `?autotest=lose` plays the real
 game end to end and reports PASS/FAIL in the DOM.
 
 ## Provenance
 
 The game code under `game/src/` and `game/index.html` was written in
-the recorded build sessions for this entry. Three files are
-starter-derived, not original work: `main.ts` (rewritten for this
-entry — its dossier log line reads `CLEAVE: dossier.json written
-to …`), `serve.ts` (byte-identical to the starter) and `LICENSE`
-(byte-identical to the starter, MIT). `vendor/` holds the kit's
-`makefun-game.ts`, unchanged.
+the recorded build sessions for this entry. Two files come from the
+kit starter and are not original work: `serve.ts` (byte-identical to
+the starter) and `LICENSE` (byte-identical to the starter, MIT).
+`main.ts` was written fresh for this entry in a recorded session —
+its log line reads `main.ts: wrote … (dossier.json … bytes)`.
+`vendor/` holds the kit's `makefun-game.ts`, unchanged.
 
 ## License
 
-MIT — see LICENSE (kit starter file, unchanged).
+MIT — the LICENSE file is the kit starter's, unchanged.
