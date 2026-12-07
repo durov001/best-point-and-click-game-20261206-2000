@@ -1,4 +1,4 @@
-// ROLLING BOIL — main.ts (Node 22, standard library only).
+// CLEAVE — main.ts (Node 22, standard library only).
 // The entrypoint for best-point-and-click-game-20261206-2000. The game is
 // the static files under game/ (index.html + style.css + src/*.js, no
 // network, no libraries), and the screenshots are real renders of that
@@ -40,7 +40,7 @@ const caps: DossierCaps = {
 };
 try {
   writeFileSync(join(out, 'dossier.json'), buildDossier(out, caps));
-  console.log(`ROLLING BOIL: dossier.json written to ${join(out, 'dossier.json')} (game/ + ${existsSync(join(here, 'screenshots')) ? 'screenshots/' : 'no screenshots/'})`);
+  console.log(`CLEAVE: dossier.json written to ${join(out, 'dossier.json')} (game/ + ${existsSync(join(here, 'screenshots')) ? 'screenshots/' : 'no screenshots/'})`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path
