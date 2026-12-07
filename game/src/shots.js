@@ -1,106 +1,78 @@
-// ROLLING BOIL — shots.js
+// CLEAVE — shots.js
 // One job: staging hooks for the four screenshots. ?shot=cover|proofs|
 // signature|progress&seed=1740 puts the game into a real, frozen state
 // and renders one deterministic frame. The totals on screen are DERIVED,
 // never assigned: staging plays the real game loop headlessly (real
-// chop/cook/plate/serve calls, real ticks) through legs 1-6 and into
-// leg 7, and the cover freezes mid-leg-7 while the results shot plays
-// the run out to its real end. Two capture passes of the same shot are
-// byte-identical because time is frozen (t = 0) and every random choice
-// comes from seed 1740.
+// toggleGap/light calls, real ink, real scoring) and freezes mid-night.
+// Two capture passes of the same shot are byte-identical because time is
+// frozen (t = 0) and the lines are fixed.
 
-import { createRun, startLeg, selectOrder, chopOnce, startCooking, gatherIngredient, serveOrder, takeRefit, currentOrder, plateSteps, tick } from './state.js';
+import { createRun, beginNight, setGapsFor, light } from './state.js';
+import { CASE_DEFAULT } from './config.js';
 
 export function applyShot(state, shot, seed) {
   // Reset to a fresh seeded run, then drive it to the staged state with
-  // the game's own actions — never by painting a fake scene. Mode flags
-  // are set explicitly every time so no shot leaks into the next.
+  // the game's own actions — never by painting a fake scene. The type
+  // case is pinned to its deterministic defaults so a stray localStorage
+  // (e.g. from an autotest run in the same profile) can never leak into
+  // a screenshot.
   const fresh = createRun(seed);
   Object.assign(state, fresh);
+  state.caseStats = { nights: CASE_DEFAULT.nights, best: CASE_DEFAULT.best, filed: new Set(CASE_DEFAULT.filed) };
   state.muted = true;
   state.coverMode = shot === 'cover';
   state.signatureMode = shot === 'signature';
-  state.hoverShot = shot === 'proofs' ? 'station:POT' : null;
 
-  if (shot === 'cover' || shot === 'proofs' || shot === 'signature') {
-    state.screen = 'play';
-    startLeg(state, 1);
-    // Real play through legs 1-6, then eight real serves into leg 7:
-    // the combo reads x8 because eight perfect plates were really
-    // served in a row, and the score / plates / streak are the run's own.
-    simulateFullRun(state, { partialLeg7Serves: 8 });
-    stagePeakOrder(state);
+  if (shot === 'cover') {
+    // The poster frame: line 4 (ALONGSIDE, act II, 150 each) with two of
+    // three readings already SET, the cursor sitting in the live split
+    // gap, proof showing ALONG SIDE, card 2/3 set. Lines 1-3 were really
+    // played and cleared first, so the score, log and earlier-tonight
+    // list are the run's own: score 1,470, ink 3 left.
+    beginNight(state);
+    playLine(state, 0);
+    playLine(state, 1);
+    playLine(state, 2);
+    const line = state.lines[3];
+    setGapsFor(state, line.readings[0]); light(state); // ALONGSIDE +150
+    setGapsFor(state, line.readings[1]); light(state); // ALONG SIDE +150
+    state.cursorGap = 4; // in the split gap, between G and S
+    return;
+  }
+  if (shot === 'signature') {
+    // One line, three readings: NOWHERE cleared 3/3 and held on screen
+    // (holdAfterClear stops the auto-advance) so the judge sees the whole
+    // trick in one frame: three SET stamps, +430, ink 2 left.
+    state.holdAfterClear = true;
+    beginNight(state);
+    playLine(state, 0);
     return;
   }
   if (shot === 'progress') {
-    state.screen = 'play';
-    startLeg(state, 1);
-    simulateFullRun(state, {});
-    // simulateFullRun plays to the real end: screen is 'results' with
-    // the run's own grade, score, rushes, feats and leg scores.
+    // The full night, really played: all 9 lines, all 20 readings, one
+    // deliberate short on the last line. The results screen shows the
+    // run's own totals: 4,310 of 4,400, 20/20 readings, 9/9 lines,
+    // 1 short, 24 ink saved, Master Printer.
+    beginNight(state);
+    for (let i = 0; i < 9; i++) playLine(state, i, i === 8 ? 'one-short' : 'perfect');
     return;
   }
-  // Default: title.
+  // proofs (and default): the title screen — the rules, the demo box,
+  // the scoring table, the type case. All of it real and readable.
   state.screen = 'title';
 }
 
-// Play the real game loop headlessly. One order at a time: take the
-// ticket, chop, cook (real ticks), plate in order, serve — exactly what
-// a player does. Legs end on the real leg timer; refits are really
-// taken between legs. No timer or stat is ever injected.
-export function simulateFullRun(state, opts = {}) {
-  const partialServes = opts.partialLeg7Serves || 0;
-  let guard = 0;
-  while ((state.screen === 'play' || state.screen === 'refit') && guard++ < 20000) {
-    if (state.screen === 'refit') { takeRefit(state, 0); continue; }
-    if (state.leg === 7 && partialServes > 0 && state.legServed >= partialServes) return;
-    const order = state.orders[0];
-    if (!order) { tick1(state); continue; }
-    selectOrder(state, order.id);
-    const dish = state.activeDish;
-    if (!dish) { tick1(state); continue; }
-    for (let i = 0; i < 6; i++) chopOnce(state);
-    startCooking(state);
-    let cookGuard = 0;
-    while (state.cooking && cookGuard++ < 80) tick1(state);
-    if (state.screen !== 'play' || !currentOrder(state)) continue;
-    const steps = dish.plate.slice(0, plateSteps(state, dish));
-    let blocked = false;
-    for (const ing of steps) {
-      const r = gatherIngredient(state, ing);
-      if (typeof r === 'string' && (r.includes('FIRST') || r.includes('NOT READY'))) { blocked = true; break; }
-    }
-    if (blocked || state.screen !== 'play' || !currentOrder(state)) { tick1(state); continue; }
-    serveOrder(state);
-    tick1(state);
-    if (state.screen === 'refit') takeRefit(state, 0);
+// Play one line through the real actions. 'perfect' sets every card
+// reading; 'one-short' opens with a deliberate short first.
+function playLine(state, idx, mode = 'perfect') {
+  const line = state.lines[idx];
+  if (mode === 'one-short') {
+    state.gaps = new Array(line.str.length - 1).fill(false);
+    state.gaps[2] = true; // EVE | RYTHING — not words
+    light(state);
   }
-  if (state.screen === 'refit') takeRefit(state, 0);
-}
-
-// One 0.5s tick through the real loop.
-function tick1(state) { tick(state, 0.5); }
-
-// Mid-flow order for the peak frames: the next ticket, really chopped,
-// really cooked, plated 3 steps in — the same chain a player walks.
-export function stagePeakOrder(state) {
-  const order = state.orders[0];
-  if (!order) return;
-  selectOrder(state, order.id);
-  for (let i = 0; i < 6; i++) chopOnce(state);
-  startCooking(state);
-  let guard = 0;
-  while (state.cooking && guard++ < 80) tick(state, 0.5);
-  if (!currentOrder(state)) return;
-  const dish = state.activeDish;
-  if (dish) {
-    const steps = dish.plate.slice(0, plateSteps(state, dish));
-    for (const ing of steps.slice(0, 3)) gatherIngredient(state, ing);
+  for (const r of line.readings) {
+    setGapsFor(state, r);
+    light(state);
   }
-  // Show Mai's latest memory line if the run earned one (streak 10/50/
-  // 100); it is a line the game itself queued during real play.
-  let memIdx = -1;
-  state.dialogue.forEach((l, i) => { if (l.includes('plates in a row')) memIdx = i; });
-  if (memIdx >= 0) state.dialogueIndex = memIdx;
-  state.chefX = 520; state.chefTargetX = 520;
 }

@@ -1,18 +1,37 @@
-// ROLLING BOIL — render.js
-// One job: paint everything the player sees on one 1280x800 canvas.
-// Paper ephemera — cream ledger panels, almanac notes, ink-navy type.
-// Every major shape is a curved bezier silhouette with a gradient and a
-// soft shadow; the layer stack is sky -> mountains -> viaduct + train ->
-// galley -> chef + passengers -> steam and glow -> vignette + grain.
-// This file never changes state; it reads state.js and registers the
-// clickable hotspots input.js uses (state.hotspots).
+// CLEAVE — render.js
+// Paints every screen on one 1280x800 canvas: title, play, results.
+// Bright white paper: cream paper, black letter tiles, one red accent.
+// No flat boxes or circles as final art: tiles carry a vertical gradient
+// and soft shadow, panels carry bezier flourishes and ruled paper lines,
+// stamps are rotated with a double rule. Every corner carries real numbers.
 
-import { LEGS, DISHES, INGREDIENTS, STATIONS, REFITS, FEATS, RUSHES, PASSENGERS, SET_BONUS, TUNE, CREAM, INK, NAVY, RED, GOLD, TEAL, ORANGE } from './config.js';
-import { dishById, ingredientName, chopsNeeded, plateSteps, moodWord } from './state.js';
+import {
+  VIEW_W, VIEW_H, LINES, WORDS, POWER_MAX, POINTS_BY_ACT, TWIST,
+  READINGS_TOTAL, MAX_SCORE, ACT_NAMES,
+} from './config.js';
+import {
+  currentLine, chunksOf, lineValue, actOf, linesCleared, powerSaved,
+  newInCase, rank, romanAct, copyResultText, gapsForReading,
+} from './state.js';
 
-export const W = 1280, H = 800;
+export const W = VIEW_W;
+export const H = VIEW_H;
 
-export function rr(ctx, x, y, w, h, r) {
+const PAPER = '#f6f1e3';
+const PAPER_DK = '#ece1bd';
+const PANEL = '#fbf7ea';
+const INK = '#17150f';
+const TILE_TOP = '#2b251b';
+const TILE_BOT = '#14110c';
+const RED = '#b3271e';
+const GREEN = '#2e7d32';
+const MUTED = '#6b6252';
+const RULE = '#d8cdae';
+const CREAM = '#f6f1e3';
+
+const SERIF = 'Georgia, "Times New Roman", serif';
+
+function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
@@ -22,931 +41,1273 @@ export function rr(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export function panel(ctx, x, y, w, h, fill = CREAM, stroke = INK, lw = 3) {
-  ctx.save();
-  ctx.shadowColor = 'rgba(20,10,40,0.35)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 4;
-  rr(ctx, x, y, w, h, 10); ctx.fillStyle = fill; ctx.fill();
-  ctx.restore();
-  rr(ctx, x, y, w, h, 10); ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
-}
-
-export function text(ctx, s, x, y, size, color = INK, weight = 800, align = 'left', font = 'Arial Black, Arial, sans-serif') {
-  ctx.save();
-  ctx.font = weight + ' ' + size + 'px ' + font;
-  ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'middle';
+function text(ctx, s, x, y, font, color, align = 'left', baseline = 'alphabetic') {
+  ctx.font = font;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = baseline;
   ctx.fillText(s, x, y);
-  ctx.restore();
 }
 
-export function ledgerText(ctx, s, x, y, size, color = INK, weight = 700, align = 'left') {
-  text(ctx, s, x, y, size, color, weight, align, 'Georgia, "Times New Roman", serif');
-}
+function num(n) { return n.toLocaleString('en-US'); }
 
-function grain(ctx, w, h, rngSeed) {
-  // Procedural paper grain: deterministic speckle from a tiny LCG.
-  let s = rngSeed;
-  ctx.save();
-  ctx.globalAlpha = 0.05;
-  for (let i = 0; i < 900; i++) {
-    s = (s * 1103515245 + 12345) & 0x7fffffff;
-    const x = (s % w), y = ((s >> 7) % h);
-    ctx.fillStyle = (i % 2) ? '#000' : '#fff';
-    ctx.fillRect(x, y, 2, 2);
+// Paper backdrop: cream with a faint ruled line and a bezier flourish.
+function drawPaper(ctx) {
+  ctx.fillStyle = PAPER;
+  ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(23,21,15,0.05)';
+  ctx.lineWidth = 1;
+  for (let y = 120; y < H; y += 96) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
   }
-  ctx.restore();
+  // Corner flourishes: thin red bezier curls, top-left and bottom-right.
+  ctx.strokeStyle = 'rgba(179,39,30,0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(14, 44);
+  ctx.bezierCurveTo(40, 14, 90, 22, 118, 10);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(W - 14, H - 44);
+  ctx.bezierCurveTo(W - 40, H - 14, W - 90, H - 22, W - 118, H - 10);
+  ctx.stroke();
 }
 
-function vignette(ctx, w, h) {
-  const g = ctx.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, w * 0.62);
-  g.addColorStop(0, 'rgba(30,10,50,0)');
-  g.addColorStop(1, 'rgba(30,10,50,0.28)');
-  ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-}
-
-// ---- layered sunset backdrop (shared by title, play and refit) ----
-export function drawSunset(ctx, w, h, sunY = 300, golden = false) {
-  const sky = ctx.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, '#ff9a3d'); sky.addColorStop(0.45, '#f2762e');
-  sky.addColorStop(0.7, '#c65a7a'); sky.addColorStop(1, '#5b3a6e');
-  ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h);
-  // Sun glow + sun disc.
-  const glow = ctx.createRadialGradient(w * 0.62, sunY, 10, w * 0.62, sunY, 260);
-  glow.addColorStop(0, 'rgba(255,236,170,0.95)'); glow.addColorStop(0.5, 'rgba(255,190,90,0.45)'); glow.addColorStop(1, 'rgba(255,190,90,0)');
-  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(w * 0.62, sunY, 260, 0, 7); ctx.fill();
-  ctx.fillStyle = '#ffe9a8'; ctx.beginPath(); ctx.arc(w * 0.62, sunY, 72, 0, 7); ctx.fill();
-  ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(w * 0.62, sunY, 52, 0, 7); ctx.fill();
-  // Far purple mountains — one bezier silhouette.
-  ctx.beginPath();
-  ctx.moveTo(0, 420);
-  ctx.bezierCurveTo(180, 300, 320, 380, 480, 330);
-  ctx.bezierCurveTo(640, 280, 760, 390, 940, 340);
-  ctx.bezierCurveTo(1080, 300, 1200, 380, w, 350);
-  ctx.lineTo(w, 520); ctx.lineTo(0, 520); ctx.closePath();
-  const mtn = ctx.createLinearGradient(0, 280, 0, 520);
-  mtn.addColorStop(0, '#7a4a86'); mtn.addColorStop(1, '#4a2a5e');
-  ctx.fillStyle = mtn; ctx.fill();
-  // Near hills, darker.
-  ctx.beginPath();
-  ctx.moveTo(0, 470);
-  ctx.bezierCurveTo(220, 400, 420, 470, 660, 430);
-  ctx.bezierCurveTo(900, 395, 1100, 470, w, 440);
-  ctx.lineTo(w, 560); ctx.lineTo(0, 560); ctx.closePath();
-  ctx.fillStyle = '#3c2350'; ctx.fill();
-  if (golden) {
-    ctx.save(); ctx.globalAlpha = 0.25; ctx.fillStyle = '#ffd76a';
-    ctx.beginPath(); ctx.ellipse(w * 0.62, sunY + 120, 420, 26, 0, 0, 7); ctx.fill(); ctx.restore();
-  }
-}
-
-export function drawViaductTrain(ctx, y, scale = 1) {
-  // Viaduct arches.
-  ctx.save();
-  ctx.fillStyle = '#5a2d3a';
-  for (let i = 0; i < 6; i++) {
-    const x = 20 + i * 215;
-    ctx.fillRect(x, y + 58, 26, 150);
-    ctx.beginPath(); ctx.arc(x + 120, y + 58, 95, 0, Math.PI); ctx.fill();
-    ctx.fillRect(x + 214, y + 58, 26, 150);
-  }
-  ctx.fillStyle = '#6e3546'; ctx.fillRect(0, y + 52, W, 16);
-  ctx.restore();
-  // Arches hang BELOW the deck: lower half-circles between the pillars.
-  // Train: engine + 4 cars, navy with cream windows, gold trim.
-  const cars = [
-    { x: 60, w: 190, label: 'No. 7', engine: true },
-    { x: 262, w: 210, label: 'DINING' }, { x: 484, w: 210, label: 'No. 7' },
-    { x: 706, w: 210, label: 'SLEEPER' }, { x: 928, w: 210, label: 'No. 7' },
-  ];
-  for (const c of cars) {
-    const cw = c.w * scale, cx = c.x * scale;
-    const g = ctx.createLinearGradient(cx, y - 46, cx, y + 52);
-    g.addColorStop(0, '#2c4a7a'); g.addColorStop(0.6, '#22355e'); g.addColorStop(1, '#182744');
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 4;
-    rr(ctx, cx, y - 46, cw, 98, 14); ctx.fillStyle = g; ctx.fill();
-    ctx.restore();
-    rr(ctx, cx, y - 46, cw, 98, 14); ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.stroke();
-    // Windows — warm lit arches.
-    for (let i = 0; i < 4; i++) {
-      const wx = cx + 18 + i * ((cw - 36) / 4);
-      ctx.beginPath();
-      ctx.moveTo(wx, y + 8); ctx.lineTo(wx, y - 22);
-      ctx.quadraticCurveTo(wx + 12, y - 32, wx + 24, y - 22);
-      ctx.lineTo(wx + 24, y + 8); ctx.closePath();
-      ctx.fillStyle = '#ffd76a'; ctx.fill();
-      ctx.strokeStyle = '#1d2a4a'; ctx.lineWidth = 2; ctx.stroke();
-    }
-    ctx.fillStyle = GOLD; ctx.fillRect(cx, y + 40, cw, 4);
-    if (c.engine) {
-      ctx.fillStyle = '#1d2a4a';
-      ctx.beginPath(); ctx.moveTo(cx + cw - 8, y - 46); ctx.lineTo(cx + cw - 8, y - 78);
-      ctx.lineTo(cx + cw - 30, y - 78); ctx.lineTo(cx + cw - 30, y - 46); ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#f7efdb'; ctx.beginPath(); ctx.arc(cx + cw - 19, y - 82, 6, 0, 7); ctx.fill();
-    }
-    text(ctx, c.label, cx + cw / 2, y + 24, 13, '#f7efdb', 800, 'center');
-  }
-}
-
-// ---- characters: curved-silhouette chef and passengers ----
-export function drawChef(ctx, x, y, s, dir = 1, ladleUp = false) {
-  ctx.save();
-  ctx.translate(x, y); ctx.scale(dir * s, s);
-  // Contact shadow.
-  ctx.fillStyle = 'rgba(20,10,30,0.35)';
-  ctx.beginPath(); ctx.ellipse(0, 2, 46, 9, 0, 0, 7); ctx.fill();
-  // Body: white coat with green apron, bezier silhouette.
-  const coat = ctx.createLinearGradient(0, -96, 0, 0);
-  coat.addColorStop(0, '#fff8ea'); coat.addColorStop(1, '#e8dcc2');
-  ctx.beginPath();
-  ctx.moveTo(-30, 0);
-  ctx.bezierCurveTo(-38, -40, -30, -72, -18, -92);
-  ctx.bezierCurveTo(-8, -100, 8, -100, 18, -92);
-  ctx.bezierCurveTo(30, -72, 38, -40, 30, 0);
-  ctx.closePath(); ctx.fillStyle = coat; ctx.fill();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
-  // Apron.
-  ctx.beginPath();
-  ctx.moveTo(-20, -58); ctx.bezierCurveTo(-24, -30, -20, -8, -14, 0);
-  ctx.lineTo(14, 0); ctx.bezierCurveTo(20, -8, 24, -30, 20, -58);
-  ctx.closePath();
-  const apr = ctx.createLinearGradient(0, -58, 0, 0);
-  apr.addColorStop(0, '#2e8f6e'); apr.addColorStop(1, '#1d6a4e');
-  ctx.fillStyle = apr; ctx.fill();
-  // Head + toque.
-  ctx.beginPath(); ctx.arc(0, -112, 20, 0, 7);
-  const skin = ctx.createLinearGradient(-20, -132, 20, -92);
-  skin.addColorStop(0, '#ffd9b0'); skin.addColorStop(1, '#f2b98a');
-  ctx.fillStyle = skin; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-22, -124);
-  ctx.bezierCurveTo(-26, -152, -12, -162, 0, -162);
-  ctx.bezierCurveTo(12, -162, 26, -152, 22, -124);
-  ctx.bezierCurveTo(12, -130, -12, -130, -22, -124);
-  ctx.closePath(); ctx.fillStyle = '#fff8ea'; ctx.fill(); ctx.stroke();
+function drawHeader(ctx, state) {
   ctx.fillStyle = INK;
-  ctx.beginPath(); ctx.arc(-7, -114, 2.4, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.arc(7, -114, 2.4, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.arc(0, -104, 5, 0.15, Math.PI - 0.15); ctx.stroke();
-  // Arm + ladle.
-  ctx.save();
-  ctx.translate(26, -70); ctx.rotate(ladleUp ? -1.1 : -0.35);
-  ctx.strokeStyle = '#fff8ea'; ctx.lineWidth = 11; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(30, -6); ctx.stroke();
-  ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(30, -6); ctx.stroke();
-  // Ladle bowl.
-  ctx.beginPath(); ctx.arc(38, -8, 9, 0, 7);
-  const lad = ctx.createLinearGradient(29, -17, 47, 1);
-  lad.addColorStop(0, '#f2c14e'); lad.addColorStop(1, '#c98f1b');
-  ctx.fillStyle = lad; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ctx.restore();
-  ctx.restore();
+  ctx.fillRect(0, 0, W, 54);
+  // Logo: red C + cream LEAVE
+  text(ctx, 'C', 28, 40, `900 34px ${SERIF}`, RED);
+  const cw = ctx.measureText('C').width;
+  text(ctx, 'LEAVE', 28 + cw, 40, `900 34px ${SERIF}`, CREAM);
+  const logoW = cw + ctx.measureText('LEAVE').width;
+  const line = currentLine(state);
+  const act = actOf(state.lineIndex);
+  text(ctx, `NIGHT No. ${state.nightNo}`, 28 + logoW + 36, 36, `700 17px ${SERIF}`, CREAM);
+  const n1 = ctx.measureText(`NIGHT No. ${state.nightNo}`).width;
+  text(ctx, `ACT ${['I', 'II', 'III'][act - 1]} \u00B7 ${ACT_NAMES[act - 1]}`,
+    28 + logoW + 36 + n1 + 26, 36, `700 17px ${SERIF}`, '#d8cdae');
+  // Line pill
+  const pill = `LINE ${state.lineIndex + 1} / 9`;
+  ctx.font = `700 16px ${SERIF}`;
+  const pw = ctx.measureText(pill).width + 28;
+  const px = W - 300;
+  rr(ctx, px, 12, pw, 30, 6);
+  ctx.fillStyle = PAPER;
+  ctx.fill();
+  text(ctx, pill, px + pw / 2, 33, `700 16px ${SERIF}`, INK, 'center', 'middle');
+  text(ctx, 'SCORE', W - 168, 36, `700 15px ${SERIF}`, '#d8cdae');
+  text(ctx, num(state.score), W - 108, 37, `900 24px ${SERIF}`, CREAM);
 }
 
-export function drawPassenger(ctx, x, y, s, kind, label) {
-  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
-  ctx.fillStyle = 'rgba(20,10,30,0.3)';
-  ctx.beginPath(); ctx.ellipse(0, 2, 22, 5, 0, 0, 7); ctx.fill();
-  const colors = { COMMUTER: '#3a6ea5', BACKPACKER: '#c96a2e', OFFICIAL: '#22355e', CRITIC: '#5b2a6e', BRIDE: '#d8402b', GROOM: '#14586a', SCHOOLKID: '#2e8f6e', TOURIST: '#e8a13c', MONK: '#8a6d3b', 'OLD CHEF': '#f7efdb', 'TRẦN THỊ MAI': '#1d6a4e' };
-  const c = colors[kind] || '#3a6ea5';
-  ctx.beginPath();
-  ctx.moveTo(-16, 0); ctx.bezierCurveTo(-20, -26, -14, -44, 0, -46);
-  ctx.bezierCurveTo(14, -44, 20, -26, 16, 0); ctx.closePath();
-  ctx.fillStyle = c; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ctx.beginPath(); ctx.arc(0, -56, 12, 0, 7); ctx.fillStyle = '#ffd9b0'; ctx.fill(); ctx.stroke();
-  if (kind === 'BRIDE') { ctx.fillStyle = '#f7efdb'; ctx.beginPath(); ctx.arc(0, -66, 9, Math.PI, 0); ctx.fill(); }
-  if (kind === 'OFFICIAL' || kind === 'CRITIC') { ctx.fillStyle = INK; ctx.fillRect(-10, -68, 20, 5); }
-  ctx.restore();
-  if (label) {
+// ---- letter tiles -------------------------------------------------------
+
+function tileLayout(str, n, cx, tileW, gapW, spaceW) {
+  // Widths: each gap is gapW, or spaceW when a space is set there.
+  return { tileW, gapW, spaceW };
+}
+
+// Draw one row of letter tiles for `str` with `gaps` (boolean per gap).
+// Returns {tiles:[{x,w}], spans:[{x0,x1,chunk}]} for marks + hotspots.
+function drawTiles(ctx, state, str, gaps, x0, y, tileW, tileH, fontPx, opts = {}) {
+  const gapW = opts.gapW ?? 12;
+  const spaceW = opts.spaceW ?? 30;
+  const cursorGap = opts.cursorGap ?? -1;
+  const peekGaps = opts.peekGaps ?? [];
+  const showCursor = opts.showCursor ?? false;
+  const small = opts.small ?? false;
+
+  let total = str.length * tileW;
+  for (let i = 0; i < gaps.length; i++) total += gaps[i] ? spaceW : gapW;
+  let x = x0 - total / 2;
+  const tiles = [];
+  for (let i = 0; i < str.length; i++) {
+    const grad = ctx.createLinearGradient(0, y, 0, y + tileH);
+    grad.addColorStop(0, TILE_TOP);
+    grad.addColorStop(1, TILE_BOT);
     ctx.save();
-    ctx.font = '800 11px Arial Black, Arial, sans-serif'; ctx.textAlign = 'center';
-    const w = ctx.measureText(label).width + 12;
-    rr(ctx, x - w / 2, y - 92 * s, w, 18, 8); ctx.fillStyle = 'rgba(247,239,219,0.95)'; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-    ctx.fillStyle = INK; ctx.textBaseline = 'middle'; ctx.fillText(label, x, y - 92 * s + 9);
+    ctx.shadowColor = 'rgba(23,21,15,0.35)';
+    ctx.shadowBlur = small ? 3 : 7;
+    ctx.shadowOffsetY = small ? 2 : 4;
+    rr(ctx, x, y, tileW, tileH, small ? 4 : 7);
+    ctx.fillStyle = grad;
+    ctx.fill();
     ctx.restore();
+    ctx.strokeStyle = 'rgba(246,241,227,0.25)';
+    ctx.lineWidth = 1;
+    rr(ctx, x + 0.5, y + 0.5, tileW - 1, tileH - 1, small ? 4 : 7);
+    ctx.stroke();
+    // Top highlight: a soft curved sheen, not a flat bar.
+    ctx.strokeStyle = 'rgba(246,241,227,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + 8, y + 4);
+    ctx.quadraticCurveTo(x + tileW / 2, y + 1, x + tileW - 8, y + 4);
+    ctx.stroke();
+    text(ctx, str[i], x + tileW / 2, y + tileH / 2 + 1, `900 ${fontPx}px ${SERIF}`, CREAM, 'center', 'middle');
+    tiles.push({ x, w: tileW });
+    if (i < gaps.length) {
+      const gw = gaps[i] ? spaceW : gapW;
+      // Cursor: red bar in the gap (insertion point).
+      if (showCursor && i === cursorGap) {
+        ctx.fillStyle = RED;
+        rr(ctx, x + tileW + gw / 2 - 3, y - 6, 6, tileH + 12, 3);
+        ctx.fill();
+      }
+      // Peek ghost: dashed red ticks in the peeked gaps.
+      if (peekGaps.includes(i)) {
+        ctx.save();
+        ctx.strokeStyle = RED;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x + tileW + gw / 2, y - 4);
+        ctx.lineTo(x + tileW + gw / 2, y + tileH + 4);
+        ctx.stroke();
+        ctx.restore();
+      }
+      x += tileW + gw;
+    }
+  }
+  // Chunk spans for word marks.
+  const spans = [];
+  let start = 0;
+  for (let i = 0; i < gaps.length; i++) {
+    if (gaps[i]) {
+      spans.push({ chunk: str.slice(start, i + 1), x0: tiles[start].x, x1: tiles[i].x + tiles[i].w });
+      start = i + 1;
+    }
+  }
+  spans.push({ chunk: str.slice(start), x0: tiles[start].x, x1: tiles[tiles.length - 1].x + tiles[tiles.length - 1].w });
+  return { tiles, spans, total };
+}
+
+function drawWordMarks(ctx, spans, y) {
+  for (const s of spans) {
+    const cx = (s.x0 + s.x1) / 2;
+    const ok = WORDS.has(s.chunk);
+    if (ok) {
+      ctx.strokeStyle = GREEN;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(s.x0 + 4, y);
+      ctx.lineTo(s.x1 - 4, y);
+      ctx.stroke();
+      text(ctx, '\u2713 WORD', cx, y + 22, `700 14px ${SERIF}`, GREEN, 'center');
+    } else {
+      text(ctx, '\u2717 NOT A WORD', cx, y + 22, `700 12px ${SERIF}`, RED, 'center');
+    }
   }
 }
 
-// Steam curls above a pot — bezier wisps.
-export function drawSteam(ctx, x, y, t, n = 3) {
+function drawStamp(ctx, x, y, label, angle = -6) {
   ctx.save();
-  ctx.strokeStyle = 'rgba(255,248,234,0.85)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
-  for (let i = 0; i < n; i++) {
-    const ox = (i - 1) * 18, ph = t * 1.4 + i * 2.1;
+  ctx.translate(x, y);
+  ctx.rotate((angle * Math.PI) / 180);
+  ctx.font = `900 22px ${SERIF}`;
+  const w = ctx.measureText(label).width + 28;
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = 3;
+  rr(ctx, -w / 2, -19, w, 38, 6);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(179,39,30,0.5)';
+  ctx.lineWidth = 1;
+  rr(ctx, -w / 2 + 4, -15, w - 8, 30, 4);
+  ctx.stroke();
+  text(ctx, label, 0, 7, `900 22px ${SERIF}`, RED, 'center', 'middle');
+  ctx.restore();
+}
+
+function drawButton(ctx, state, x, y, w, h, label, kind, kbd) {
+  const disabled = kind === 'light' && state.power <= 0;
+  if (kind === 'light') {
+    ctx.save();
+    ctx.shadowColor = 'rgba(179,39,30,0.4)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    rr(ctx, x, y, w, h, 8);
+    ctx.fillStyle = disabled ? '#9a938a' : RED;
+    ctx.fill();
+    ctx.restore();
+    text(ctx, label, x + 18, y + h / 2 + 1, `900 20px ${SERIF}`, CREAM, 'left', 'middle');
+  } else {
+    rr(ctx, x, y, w, h, 8);
+    ctx.fillStyle = PANEL;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    text(ctx, label, x + 16, y + h / 2 + 1, kind === 'copy' ? `900 16px ${SERIF}` : `900 18px ${SERIF}`, INK, 'left', 'middle');
+  }
+  if (kbd) {
+    ctx.font = `700 12px ${SERIF}`;
+    const kw = ctx.measureText(kbd).width + 12;
+    rr(ctx, x + w - kw - 10, y + h / 2 - 10, kw, 20, 4);
+    ctx.fillStyle = kind === 'light' ? 'rgba(246,241,227,0.25)' : '#e9dfbe';
+    ctx.fill();
+    text(ctx, kbd, x + w - kw / 2 - 10, y + h / 2 + 1, `700 12px ${SERIF}`,
+      kind === 'light' ? CREAM : MUTED, 'center', 'middle');
+  }
+  return { x, y, w, h };
+}
+
+const WOOD_DK = '#5d3d22';
+const WOOD = '#7a5230';
+const WOOD_LT = '#9a744a';
+const SKIN_DK = '#c98f57';
+const BEARD = '#8a7a68';
+
+function woodGrad(ctx, x0, y0, x1, y1) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, WOOD_LT);
+  g.addColorStop(0.5, WOOD);
+  g.addColorStop(1, WOOD_DK);
+  return g;
+}
+
+// Elias's head: flat cap, beard, moustache. Center (cx, cy), scale s.
+function drawEliasHead(ctx, cx, cy, s) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(s, s);
+  // Face.
+  const hg = ctx.createLinearGradient(-20, -26, 20, 26);
+  hg.addColorStop(0, '#eec193');
+  hg.addColorStop(1, SKIN_DK);
+  ctx.fillStyle = hg;
+  ctx.beginPath();
+  ctx.moveTo(-21, -6);
+  ctx.bezierCurveTo(-21, -20, -10, -27, 0, -27);
+  ctx.bezierCurveTo(12, -27, 22, -19, 22, -4);
+  ctx.bezierCurveTo(22, 10, 12, 24, 0, 26);
+  ctx.bezierCurveTo(-12, 26, -22, 12, -21, -6);
+  ctx.closePath();
+  ctx.fill();
+  // Beard: grey-brown jaw and chin.
+  ctx.fillStyle = BEARD;
+  ctx.beginPath();
+  ctx.moveTo(-20, 6);
+  ctx.bezierCurveTo(-18, 20, -8, 26, 0, 26);
+  ctx.bezierCurveTo(10, 26, 20, 20, 20, 6);
+  ctx.bezierCurveTo(16, 16, 8, 18, 0, 18);
+  ctx.bezierCurveTo(-8, 18, -16, 16, -20, 6);
+  ctx.closePath();
+  ctx.fill();
+  // Moustache.
+  ctx.strokeStyle = BEARD;
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-9, 10);
+  ctx.quadraticCurveTo(0, 7, 9, 10);
+  ctx.stroke();
+  // Nose.
+  ctx.strokeStyle = SKIN_DK;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, -6);
+  ctx.quadraticCurveTo(4, 0, 0, 4);
+  ctx.stroke();
+  // Eyes.
+  ctx.fillStyle = INK;
+  ctx.beginPath(); ctx.arc(-10, -8, 2.2, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(10, -8, 2.2, 0, Math.PI * 2); ctx.fill();
+  // Flat cap.
+  ctx.fillStyle = '#2b251b';
+  ctx.beginPath();
+  ctx.moveTo(-25, -8);
+  ctx.bezierCurveTo(-23, -24, -8, -30, 0, -30);
+  ctx.bezierCurveTo(14, -30, 24, -22, 24, -10);
+  ctx.bezierCurveTo(12, -18, -14, -18, -25, -8);
+  ctx.closePath();
+  ctx.fill();
+  // Cap brim, pointing left.
+  ctx.beginPath();
+  ctx.moveTo(-23, -10);
+  ctx.quadraticCurveTo(-35, -10, -38, -4);
+  ctx.quadraticCurveTo(-30, -1, -21, -4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+// Elias as a bust (head + shoulders) for the title screen demo box.
+function drawEliasBust(ctx, cx, topY) {
+  text(ctx, 'ELIAS', cx, topY - 8, `900 11px ${SERIF}`, RED, 'center');
+  const ag = ctx.createLinearGradient(cx - 48, topY + 62, cx + 48, topY + 100);
+  ag.addColorStop(0, '#fbf7ea');
+  ag.addColorStop(1, '#e7d9b4');
+  ctx.fillStyle = ag;
+  ctx.beginPath();
+  ctx.moveTo(cx - 48, topY + 100);
+  ctx.bezierCurveTo(cx - 46, topY + 70, cx - 24, topY + 62, cx, topY + 62);
+  ctx.bezierCurveTo(cx + 24, topY + 62, cx + 46, topY + 70, cx + 48, topY + 100);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(23,21,15,0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  drawEliasHead(ctx, cx, topY + 30, 1.05);
+}
+
+// The wooden screw press. Hotspot 1: click it and the line PRINTs.
+function drawPress(ctx) {
+  ctx.fillStyle = 'rgba(23,21,15,0.14)';
+  ctx.beginPath(); ctx.ellipse(144, 197, 104, 6, 0, 0, Math.PI * 2); ctx.fill();
+  // Base.
+  ctx.fillStyle = woodGrad(ctx, 48, 176, 240, 196);
+  rr(ctx, 48, 176, 192, 20, 4);
+  ctx.fill();
+  // Posts.
+  ctx.fillStyle = woodGrad(ctx, 64, 84, 84, 180);
+  rr(ctx, 64, 84, 20, 96, 5);
+  ctx.fill();
+  ctx.fillStyle = woodGrad(ctx, 204, 84, 224, 180);
+  rr(ctx, 204, 84, 20, 96, 5);
+  ctx.fill();
+  // Crossbeam.
+  ctx.fillStyle = woodGrad(ctx, 56, 66, 232, 88);
+  rr(ctx, 56, 66, 176, 22, 6);
+  ctx.fill();
+  // Screw wheel: ring + spokes + red hub.
+  ctx.save();
+  ctx.translate(144, 100);
+  const wg = ctx.createRadialGradient(-8, -10, 4, 0, 0, 32);
+  wg.addColorStop(0, WOOD_LT);
+  wg.addColorStop(1, WOOD_DK);
+  ctx.fillStyle = wg;
+  ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = WOOD_DK;
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = 'rgba(93,61,34,0.7)';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
     ctx.beginPath();
-    ctx.moveTo(x + ox, y);
-    ctx.bezierCurveTo(x + ox - 10 + Math.sin(ph) * 6, y - 22, x + ox + 10 + Math.cos(ph) * 6, y - 44, x + ox - 4 + Math.sin(ph + 1) * 5, y - 66);
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.cos(a) * 29, Math.sin(a) * 29);
     ctx.stroke();
   }
+  ctx.fillStyle = RED;
+  ctx.beginPath(); ctx.arc(0, 0, 8, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
+  // Screw + platen.
+  ctx.fillStyle = '#4a3220';
+  ctx.fillRect(139, 130, 11, 24);
+  ctx.strokeStyle = 'rgba(246,241,227,0.4)';
+  ctx.lineWidth = 1;
+  [136, 142, 148].forEach((y) => {
+    ctx.beginPath(); ctx.moveTo(139, y); ctx.lineTo(150, y); ctx.stroke();
+  });
+  ctx.fillStyle = woodGrad(ctx, 116, 152, 172, 166);
+  rr(ctx, 116, 152, 56, 14, 3);
+  ctx.fill();
+  // Fresh sheet under the platen, red C already printed.
+  ctx.fillStyle = '#fbf7ea';
+  rr(ctx, 108, 166, 72, 12, 2);
+  ctx.fill();
+  text(ctx, 'C', 144, 176, `900 10px ${SERIF}`, RED, 'center');
 }
 
-export function drawDishIcon(ctx, dishId, x, y, s) {
-  const dish = dishById(dishId) || DISHES[0];
-  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
-  // Bowl: bezier silhouette with gradient.
+// The type case, compartments full of loose type. Hotspot 3: CLEAR.
+function drawTypeCase(ctx) {
+  ctx.fillStyle = 'rgba(23,21,15,0.14)';
+  ctx.beginPath(); ctx.ellipse(375, 197, 92, 5, 0, 0, Math.PI * 2); ctx.fill();
+  const g = ctx.createLinearGradient(288, 128, 462, 192);
+  g.addColorStop(0, WOOD_LT);
+  g.addColorStop(1, WOOD_DK);
+  ctx.fillStyle = g;
+  rr(ctx, 288, 128, 174, 64, 6);
+  ctx.fill();
+  ctx.strokeStyle = WOOD_DK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  // Compartments: 6 columns x 2 rows.
+  ctx.strokeStyle = 'rgba(23,21,15,0.55)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath(); ctx.moveTo(288 + i * 29, 128); ctx.lineTo(288 + i * 29, 192); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(288, 160); ctx.lineTo(462, 160); ctx.stroke();
+  // Loose type in a few cells.
+  const letters = [[0, 0, 'A'], [2, 0, 'E'], [4, 0, 'M'], [1, 1, 'N'], [3, 1, 'R'], [5, 1, 'T']];
+  letters.forEach(([c, r, ch]) => {
+    text(ctx, ch, 288 + c * 29 + 14.5, 128 + r * 32 + 22, `900 13px ${SERIF}`, '#f6f1e3', 'center');
+  });
+  // Curved front lip highlight.
+  ctx.strokeStyle = 'rgba(246,241,227,0.35)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(-34, -6); ctx.bezierCurveTo(-34, 16, -18, 26, 0, 26);
-  ctx.bezierCurveTo(18, 26, 34, 16, 34, -6); ctx.closePath();
-  const bg = ctx.createLinearGradient(0, -8, 0, 26);
-  bg.addColorStop(0, '#2e8f6e'); bg.addColorStop(1, '#1d6a4e');
-  ctx.fillStyle = bg; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(0, -6, 34, 9, 0, 0, 7);
-  ctx.fillStyle = '#f7efdb'; ctx.fill(); ctx.stroke();
-  // Contents: noodle swirls + meat + herbs.
-  ctx.strokeStyle = '#e8a13c'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(-8, -6, 7, 0.5, 5); ctx.stroke();
-  ctx.beginPath(); ctx.arc(10, -6, 6, 1, 5.5); ctx.stroke();
-  ctx.fillStyle = '#d8402b';
-  ctx.beginPath(); ctx.ellipse(0, -8, 9, 5, 0.3, 0, 7); ctx.fill();
-  ctx.fillStyle = '#2e8f6e';
-  ctx.beginPath(); ctx.ellipse(-18, -10, 6, 3, -0.4, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(20, -10, 6, 3, 0.4, 0, 7); ctx.fill();
-  ctx.restore();
-  void dish;
+  ctx.moveTo(296, 186);
+  ctx.quadraticCurveTo(375, 180, 454, 186);
+  ctx.stroke();
 }
 
-// ---- shared HUD pieces ----
-export function drawTopBar(ctx, state) {
-  const leg = LEGS[state.leg - 1];
-  ctx.fillStyle = NAVY; ctx.fillRect(0, 0, W, 58);
-  ctx.fillStyle = GOLD; ctx.fillRect(0, 58, W, 4);
-  text(ctx, 'ROLLING BOIL', 18, 22, 22, '#f7efdb');
-  text(ctx, 'LEG ' + state.leg + '/7' + (state.coverMode ? ' — IN PROGRESS' : '') + '  ·  ' + leg.name.toUpperCase(), 18, 46, 13, GOLD);
-  text(ctx, 'NEXT STOP ' + leg.to, 300, 22, 15, '#f7efdb');
-  text(ctx, leg.from + ' → ' + leg.to, 300, 44, 12, '#bcd0e8');
-  // Timer.
-  const mm = Math.floor(state.legTime / 60), ss = Math.floor(state.legTime % 60);
-  text(ctx, 'TIMER', 560, 18, 11, '#bcd0e8', 800, 'center');
-  text(ctx, mm + ':' + String(ss).padStart(2, '0'), 560, 42, 26, state.legTime < 20 ? '#ff6a4d' : '#f7efdb', 800, 'center');
-  // Mood meter.
-  text(ctx, 'CAR MOOD · ' + moodWord(state.mood), 700, 18, 11, '#bcd0e8', 800, 'center');
-  rr(ctx, 640, 28, 160, 14, 7); ctx.fillStyle = '#0f1c33'; ctx.fill();
-  const mg = ctx.createLinearGradient(640, 0, 800, 0);
-  mg.addColorStop(0, '#d8402b'); mg.addColorStop(0.5, '#f2a81d'); mg.addColorStop(1, '#2e8f6e');
-  rr(ctx, 640, 28, 160 * (state.mood / 100), 14, 7); ctx.fillStyle = mg; ctx.fill();
-  text(ctx, state.mood + '/100', 880, 36, 13, '#f7efdb');
-  // Score.
-  text(ctx, 'SCORE', 1000, 18, 11, '#bcd0e8', 800, 'center');
-  text(ctx, state.score.toLocaleString('en-US'), 1000, 42, 24, GOLD, 800, 'center');
-  text(ctx, 'BEST ' + state.best.toLocaleString('en-US'), 1180, 30, 12, '#bcd0e8', 800, 'right');
-  text(ctx, 'SEED ' + state.seed, 1180, 48, 11, GOLD, 800, 'right');
-}
-
-export function drawKeyHints(ctx, y) {
-  ctx.fillStyle = TEAL; ctx.fillRect(0, y, W, 34);
-  ctx.fillStyle = GOLD; ctx.fillRect(0, y, W, 2);
-  const hints = ['A D  WALK', 'W S  TICKETS', '1-0  BOWLS', 'V  BOWL PAGE', 'SPACE  CHOP', 'E  NEXT BOWL', 'ENTER  SERVE', 'TAB  ROUTE', 'P  PAUSE', 'CLICK  GO + USE'];
-  let x = 16;
-  ctx.font = '800 12px Arial Black, Arial, sans-serif'; ctx.textBaseline = 'middle';
-  for (const h of hints) {
-    const parts = h.split('  ');
-    rr(ctx, x, y + 7, ctx.measureText(parts[0]).width + 12, 20, 5); ctx.fillStyle = CREAM; ctx.fill();
-    ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.fillText(parts[0], x + 6, y + 18);
-    ctx.fillStyle = '#f7efdb'; ctx.fillText(parts[1], x + ctx.measureText(parts[0]).width + 20, y + 18);
-    x += ctx.measureText(parts[0]).width + ctx.measureText(parts[1]).width + 44;
-  }
-  text(ctx, 'SEED 1740', W - 16, y + 17, 12, GOLD, 800, 'right');
-}
-
-export function drawInventory(ctx, state, x, y, w, compact = false) {
-  const h = compact ? 40 : 64;
-  const sy = compact ? y + 3 : y + 24; // slot top
-  const cy = sy + 17; // slot centre
-  panel(ctx, x, y, w, h);
-  if (!compact) text(ctx, 'INVENTORY', x + 12, y + 14, 11, TEAL);
-  // Ladle slot.
-  rr(ctx, x + 12, sy, 96, 34, 8); ctx.fillStyle = '#e8dcc2'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ctx.beginPath(); ctx.arc(x + 32, cy, 8, 0, 7); ctx.fillStyle = GOLD; ctx.fill(); ctx.stroke();
-  ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x + 40, cy); ctx.lineTo(x + 62, cy); ctx.stroke();
-  text(ctx, 'LADLE', x + 68, cy, 12, INK);
-  state.hotspots.push({ x: x + 12, y: sy, w: 96, h: 34, action: 'use-ladle', label: 'LADLE — serves soup from the stock pot' });
-  // Golden ticket slot.
-  rr(ctx, x + 120, sy, 150, 34, 8); ctx.fillStyle = '#ffe9a8'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = GOLD; ctx.fillRect(x + 126, sy + 6, 22, 22);
-  text(ctx, '★', x + 137, cy, 14, INK, 800, 'center');
-  text(ctx, 'GOLDEN TICKET', x + 154, cy, 12, INK);
-  state.hotspots.push({ x: x + 120, y: sy, w: 150, h: 34, action: 'use-ticket', label: 'GOLDEN TICKET — unlocks the VIP table, critic pays ×3' });
-  if (!compact) text(ctx, 'CLICK AN OBJECT, THEN A HOTSPOT', x + w - 12, cy, 11, '#6a5a44', 700, 'right');
-}
-
-export function drawDialogue(ctx, state, x, y, w) {
-  panel(ctx, x, y, w, 74);
-  // Conductor portrait: curved silhouette bust.
-  ctx.save();
-  ctx.beginPath(); ctx.arc(x + 34, y + 37, 24, 0, 7); ctx.fillStyle = '#2e8f6e'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.beginPath(); ctx.arc(x + 34, y + 30, 11, 0, 7); ctx.fillStyle = '#ffd9b0'; ctx.fill(); ctx.stroke();
-  ctx.fillStyle = INK; ctx.fillRect(x + 20, y + 16, 28, 5);
-  ctx.restore();
-  text(ctx, 'TRẦN THỊ MAI · CONDUCTOR — CLICK TO HEAR MORE', x + 66, y + 15, 11, TEAL);
-  const line = currentDialogue(state);
-  ctx.save();
-  ctx.font = '700 15px Georgia, "Times New Roman", serif'; ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  wrapText(ctx, line, x + 66, y + 24, w - 80, 19);
-  ctx.restore();
-  state.hotspots.push({ x, y, w, h: 74, action: 'dialogue', label: 'Conductor Mai — click to advance her line' });
-}
-
-export function wrapText(ctx, s, x, y, maxW, lh) {
-  const words = s.split(' ');
-  let line = '', yy = y;
-  for (const word of words) {
-    const test = line ? line + ' ' + word : word;
-    if (ctx.measureText(test).width > maxW && line) { ctx.fillText(line, x, yy); line = word; yy += lh; }
-    else line = test;
-  }
-  ctx.fillText(line, x, yy);
-}
-
-export function currentDialogue(state) {
-  if (!state.dialogue.length) return 'Welcome aboard car No. 7, chef.';
-  return state.dialogue[state.dialogueIndex];
-}
-
-export function countsStrip(ctx, state, y, label) {
-  const c = [
-    ['7', 'LEGS'], ['16', 'DISHES'], ['20', 'INGREDIENTS'], ['8', 'STATIONS'],
-    ['5', 'RUSHES'], ['11', 'PASSENGERS'], ['18', 'REFITS'], ['20', 'FEATS'],
-  ];
-  const w = 152, gap = 8, total = c.length * w + (c.length - 1) * gap;
-  let x = (W - total) / 2;
-  for (const [num, name] of c) {
-    panel(ctx, x, y, w, 62, TEAL, GOLD, 2);
-    text(ctx, num, x + w / 2, y + 24, 28, GOLD, 800, 'center');
-    text(ctx, name, x + w / 2, y + 48, 12, '#f7efdb', 800, 'center');
-    x += w + gap;
-  }
-  if (label) text(ctx, label, W / 2, y - 14, 12, '#f7efdb', 800, 'center');
-}
-
-// ---- screens (appended): title, play, refit, results, cover poster ----
-
-export function drawTitle(ctx, state, t) {
-  drawSunset(ctx, W, H, 260, true);
-  drawViaductTrain(ctx, 230);
-  // Foreground plate of phở — the dish that anchors the poster.
-  ctx.save();
-  ctx.fillStyle = 'rgba(20,10,30,0.35)';
-  ctx.beginPath(); ctx.ellipse(660, 640, 210, 26, 0, 0, 7); ctx.fill();
-  drawDishIcon(ctx, 'pho-bo', 660, 590, 3.2);
-  drawSteam(ctx, 660, 520, t, 4);
-  ctx.restore();
-  text(ctx, 'A DINING-CAR KITCHEN THAT NEVER STANDS STILL', 60, 96, 15, '#fff3c4', 800, 'left');
-  // Title, huge, with outline shadow.
-  ctx.save();
-  ctx.font = '900 118px Arial Black, Arial, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 10; ctx.strokeStyle = '#1d2a4a'; ctx.strokeText('ROLLING', 52, 190);
-  ctx.fillStyle = '#f7efdb'; ctx.fillText('ROLLING', 52, 190);
-  ctx.strokeText('BOIL', 52, 300);
-  ctx.fillStyle = GOLD; ctx.fillText('BOIL', 52, 300);
-  ctx.restore();
-  text(ctx, 'HÀ NỘI → SÀI GÒN · 7 LEGS ON THE SUNSET LINE', 56, 372, 16, '#fff3c4');
-  // Menu, left — only screens that really exist. There is no Continue
-  // (no saved runs) and no map / challenges / guest-book / stats /
-  // options screens; each button below opens a real screen or overlay.
-  const menu = [
-    ['NEW RUN', 'N', 'new-run'], ['RECIPE BOOK', 'R', 'book'], ['HOW TO PLAY', 'H', 'howto'],
-  ];
-  let my = 400;
-  menu.forEach(([label, key, action], i) => {
-    const sel = i === 0;
-    panel(ctx, 52, my, 330, 30, sel ? RED : NAVY, sel ? GOLD : '#f7efdb', 2);
-    text(ctx, '▸ ' + label, 66, my + 16, 14, '#f7efdb');
-    rr(ctx, 346, my + 6, 24, 18, 4); ctx.fillStyle = CREAM; ctx.fill();
-    text(ctx, key, 358, my + 16, 11, INK, 800, 'center');
-    state.hotspots.push({ x: 52, y: my, w: 330, h: 30, action, label: label + ' — click or press ' + key });
-    my += 34;
-  });
-  // The Sunset Line, right — a real route map from the game's own legs.
-  panel(ctx, 880, 120, 348, 250);
-  ctx.fillStyle = TEAL; ctx.fillRect(880, 120, 348, 30);
-  text(ctx, 'SUNSET LINE — 7 LEGS', 896, 136, 14, '#f7efdb');
-  text(ctx, 'HÀ NỘI → SÀI GÒN', 1212, 136, 11, GOLD, 800, 'right');
-  LEGS.forEach((leg, i) => {
-    const y = 158 + i * 30;
-    rr(ctx, 892, y, 324, 24, 6); ctx.fillStyle = i % 2 ? '#efe6cc' : '#fff8ea'; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-    text(ctx, 'LEG ' + leg.n, 902, y + 13, 11, TEAL, 800, 'left');
-    text(ctx, leg.from + ' → ' + leg.to, 960, y + 13, 11, INK, 800, 'left');
-    text(ctx, leg.minutes + ' MIN', 1206, y + 13, 10, '#6a5a44', 800, 'right');
-  });
-  // Bottom counts strip + volume strip.
-  countsStrip(ctx, state, 700, null);
-  text(ctx, 'BEST 121,271 · 7 LEGS · 16 DISHES · 20 INGREDIENTS · 8 STATIONS · 5 RUSHES · 11 PASSENGERS · 18 REFITS · 20 FEATS', W - 16, 690, 13, '#fff3c4', 800, 'right');
-  drawKeyHints(ctx, 766);
-  grain(ctx, W, H, 1740);
-  vignette(ctx, W, H);
-}
-
-export function drawPlay(ctx, state, t) {
-  drawTopBar(ctx, state);
-  // Window view: sunset + train through the galley window.
-  ctx.save();
-  rr(ctx, 16, 70, 1248, 150, 12); ctx.clip();
-  drawSunset(ctx, W, 320, 150, state.leg === 7);
-  drawViaductTrain(ctx, 130, 0.55);
-  ctx.restore();
-  rr(ctx, 16, 70, 1248, 150, 12); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-  text(ctx, 'GALLEY KITCHEN · DINING CAR No. 7 · ' + LEGS[state.leg - 1].from + ' → ' + LEGS[state.leg - 1].to, 30, 84, 12, '#fff3c4', 800, 'left');
-  text(ctx, Math.round(100 * state.legElapsed / TUNE.legSeconds.value) + '% OF LEG', 1240, 84, 11, '#fff3c4', 800, 'right');
-  // Rush banner sits at the bottom of the window, over the viaduct deck —
-  // never over the train cars.
-  const rush = RUSHES.find((r) => r.id === state.rushActive);
-  if (rush) {
-    panel(ctx, 330, 184, 620, 32, RED, GOLD, 2);
-    text(ctx, '★ ' + rush.name + ' · COURSE ' + (state.leg === 7 ? Math.min(state.legRushServed + 1, 3) + '/3' : '1/1') + ' · ' + rush.guests + ' GUESTS', 640, 201, 15, '#f7efdb', 800, 'center');
-  }
-  // Order board: ticket row.
-  panel(ctx, 16, 228, 1248, 92, CREAM);
-  text(ctx, 'ORDER BOARD', 30, 244, 13, TEAL);
-  text(ctx, state.orders.length + '/6 TICKETS', 30, 264, 11, '#6a5a44');
-  const counts = {};
-  for (const o of state.orders) counts[o.dishId] = (counts[o.dishId] || 0) + 1;
-  const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-  if (top) text(ctx, '★ ' + dishById(top[0]).name + ' ×' + top[1], 30, 282, 11, RED);
-  state.orders.slice(0, 6).forEach((order, i) => {
-    const dish = dishById(order.dishId);
-    const x = 150 + i * 180, y = 236, w = 170, h = 76;
-    const sel = state.selectedOrder === order.id;
-    rr(ctx, x, y, w, h, 8);
-    ctx.fillStyle = sel ? '#ffe9a8' : '#fff8ea'; ctx.fill();
-    ctx.strokeStyle = sel ? RED : INK; ctx.lineWidth = sel ? 3 : 2; ctx.stroke();
-    if (order.vip) { ctx.fillStyle = GOLD; ctx.fillRect(x, y, w, 16); text(ctx, '★ VIP — CRITIC', x + w / 2, y + 8, 9, INK, 800, 'center'); }
-    text(ctx, dish.name, x + 8, y + (order.vip ? 28 : 16), 13, INK);
-    text(ctx, order.passenger + ' · ' + order.car, x + 8, y + (order.vip ? 42 : 32), 10, '#6a5a44');
-    drawDishIcon(ctx, dish.id, x + 138, y + 30, 0.55);
-    // Progress dots.
-    const total = chopsNeeded(state, dish) + 1 + plateSteps(state, dish);
-    let done = 0;
-    if (order.stage !== 'new') done = 1;
-    if (order.stage === 'cooking' || order.stage === 'plating' || order.stage === 'ready') done = 2;
-    if (order.stage === 'ready') done = total;
-    for (let d = 0; d < 5; d++) {
-      ctx.beginPath(); ctx.arc(x + 14 + d * 16, y + 52, 5, 0, 7);
-      ctx.fillStyle = d < Math.min(done, 5) ? '#2e8f6e' : '#d8cdb2'; ctx.fill();
-      ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-    }
-    text(ctx, done + '/' + total, x + 100, y + 52, 10, INK, 800, 'left');
-    // Wait timer bar.
-    rr(ctx, x + 8, y + 64, w - 16, 7, 3); ctx.fillStyle = '#d8cdb2'; ctx.fill();
-    rr(ctx, x + 8, y + 64, (w - 16) * Math.max(order.wait / order.waitMax, 0), 7, 3);
-    ctx.fillStyle = order.wait < 20 ? RED : '#2e8f6e'; ctx.fill();
-    text(ctx, Math.ceil(order.wait) + 's' + (order.note ? ' · ' + order.note : ''), x + w - 8, y + (order.vip ? 28 : 16), 9, order.wait < 20 ? RED : '#6a5a44', 800, 'right');
-    state.hotspots.push({ x, y, w, h, action: 'select-order:' + order.id, label: 'Ticket: ' + dish.name + ' for ' + order.passenger + ' — click to cook it' });
-  });
-  // Left column: recipe book + goals.
-  panel(ctx, 16, 328, 190, 150);
-  text(ctx, 'RECIPE BOOK', 28, 344, 12, TEAL);
-  text(ctx, state.dishesServed.length + '/16', 194, 344, 12, RED, 800, 'right');
-  DISHES.slice(0, 8).forEach((d, i) => {
-    const x = 30 + (i % 4) * 44, y = 360 + Math.floor(i / 4) * 52;
-    drawDishIcon(ctx, d.id, x + 16, y + 20, 0.5);
-    text(ctx, d.name.split(' ')[0], x + 16, y + 44, 8, state.dishesServed.includes(d.id) ? INK : '#9a8a6a', 800, 'center');
-  });
-  state.hotspots.push({ x: 16, y: 328, w: 190, h: 150, action: 'book', label: 'Recipe book — all 16 dishes, click to open' });
-  panel(ctx, 16, 486, 190, 96);
-  const goals = [
-    ['Feed THE WEDDING PARTY', state.rushActive === 'wedding'],
-    ['Reach ROLLING BOIL! ×8', state.combo >= 8 || state.bestStreak > 0],
-    ['6 perfect plates', state.perfectPlates >= 6],
-    ['No walkouts', state.walkouts === 0],
-  ];
-  text(ctx, 'GOALS', 28, 502, 12, TEAL);
-  text(ctx, goals.filter((g) => g[1]).length + '/4', 194, 502, 12, RED, 800, 'right');
-  goals.forEach(([g, done], i) => {
-    const y = 518 + i * 15;
-    rr(ctx, 28, y - 6, 12, 12, 3); ctx.fillStyle = done ? '#2e8f6e' : '#fff8ea'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 1.5; ctx.stroke();
-    if (done) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(30, y); ctx.lineTo(33, y + 3); ctx.lineTo(38, y - 4); ctx.stroke(); }
-    text(ctx, g, 46, y, 10, done ? INK : '#6a5a44', 700, 'left');
-  });
-  // Center: the galley counter with the five cooking hotspots.
-  panel(ctx, 214, 328, 700, 254, '#8a5a3c', INK, 3);
-  ctx.fillStyle = '#6e452c'; ctx.fillRect(214, 328, 700, 20);
-  text(ctx, 'GALLEY COUNTER — CLICK A STATION TO WORK IT', 564, 338, 11, '#f7efdb', 800, 'center');
-  // Stock pot (big, left) with steam.
-  const potX = 300, potY = 470;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(potX, potY + 52, 70, 12, 0, 0, 7); ctx.fill();
+// The ink pot with its brush. Hotspot 2: PEEK at the card.
+function drawInkPot(ctx) {
+  ctx.fillStyle = 'rgba(23,21,15,0.14)';
+  ctx.beginPath(); ctx.ellipse(539, 197, 40, 5, 0, 0, Math.PI * 2); ctx.fill();
+  // Brush leaning on the pot.
+  ctx.strokeStyle = '#3a2a18';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(potX - 62, potY - 10);
-  ctx.bezierCurveTo(potX - 66, potY + 40, potX - 30, potY + 52, potX, potY + 52);
-  ctx.bezierCurveTo(potX + 30, potY + 52, potX + 66, potY + 40, potX + 62, potY - 10);
+  ctx.moveTo(566, 152);
+  ctx.quadraticCurveTo(578, 134, 584, 116);
+  ctx.stroke();
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.moveTo(584, 116);
+  ctx.quadraticCurveTo(590, 106, 592, 112);
+  ctx.quadraticCurveTo(588, 118, 584, 118);
   ctx.closePath();
-  const potG = ctx.createLinearGradient(potX - 60, potY - 10, potX + 60, potY + 52);
-  potG.addColorStop(0, '#5a6a7a'); potG.addColorStop(0.5, '#3a4a5e'); potG.addColorStop(1, '#22303f');
-  ctx.fillStyle = potG; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(potX, potY - 10, 62, 12, 0, 0, 7); ctx.fillStyle = '#f2762e'; ctx.fill(); ctx.stroke();
-  ctx.restore();
-  drawSteam(ctx, potX, potY - 22, t, 4);
-  text(ctx, 'STOCK POT', potX, potY + 72, 12, '#f7efdb', 800, 'center');
-  state.hotspots.push({ x: potX - 70, y: potY - 30, w: 140, h: 110, action: 'station:POT', label: 'STOCK POT — ladle the broth (click, or Space)' });
-  // Chopping board.
-  const bdX = 470, bdY = 470;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(bdX, bdY + 52, 66, 11, 0, 0, 7); ctx.fill();
-  rr(ctx, bdX - 62, bdY - 18, 124, 66, 10); ctx.fillStyle = '#e8c98a'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = '#f2762e'; rr(ctx, bdX - 40, bdY + 2, 56, 16, 6); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = '#2e8f6e'; ctx.beginPath(); ctx.ellipse(bdX + 30, bdY - 6, 12, 5, 0.4, 0, 7); ctx.fill();
-  text(ctx, 'CHOP!', bdX, bdY - 34, 14, '#f7efdb', 800, 'center');
-  const dish = state.activeDish;
-  text(ctx, dish ? state.chopDone + '/' + chopsNeeded(state, dish) : '—/—', bdX, bdY + 66, 12, GOLD, 800, 'center');
-  ctx.restore();
-  state.hotspots.push({ x: bdX - 62, y: bdY - 44, w: 124, h: 110, action: 'chop', label: 'CHOPPING BOARD — click to chop (Space works too)' });
-  // Grill + wok.
-  const grX = 640, grY = 470;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(grX, grY + 52, 60, 11, 0, 0, 7); ctx.fill();
-  rr(ctx, grX - 56, grY - 6, 112, 44, 8); ctx.fillStyle = '#2b2b33'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-  ctx.strokeStyle = '#f2762e'; ctx.lineWidth = 3;
-  for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.moveTo(grX - 46, grY + 8 + i * 8); ctx.lineTo(grX + 46, grY + 8 + i * 8); ctx.stroke(); }
-  text(ctx, 'GRILL', grX, grY + 66, 12, '#f7efdb', 800, 'center');
-  ctx.restore();
-  state.hotspots.push({ x: grX - 56, y: grY - 20, w: 112, h: 100, action: 'station:GRILL', label: 'GRILL — sear it hot' });
-  const wkX = 790, wkY = 470;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(wkX, wkY + 52, 58, 11, 0, 0, 7); ctx.fill();
+  ctx.fill();
+  // Pot: bezier body.
+  const g = ctx.createLinearGradient(512, 148, 566, 192);
+  g.addColorStop(0, '#4a3a28');
+  g.addColorStop(1, '#241a10');
+  ctx.fillStyle = g;
   ctx.beginPath();
-  ctx.moveTo(wkX - 52, wkY - 6); ctx.bezierCurveTo(wkX - 50, wkY + 34, wkX - 20, wkY + 46, wkX, wkY + 46);
-  ctx.bezierCurveTo(wkX + 20, wkY + 46, wkX + 50, wkY + 34, wkX + 52, wkY - 6); ctx.closePath();
-  const wkG = ctx.createLinearGradient(wkX, wkY - 6, wkX, wkY + 46);
-  wkG.addColorStop(0, '#3a3a44'); wkG.addColorStop(1, '#1d1d24');
-  ctx.fillStyle = wkG; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-  ctx.fillStyle = '#f2a81d'; ctx.beginPath(); ctx.ellipse(wkX, wkY - 6, 52, 8, 0, 0, 7); ctx.fill(); ctx.stroke();
-  text(ctx, 'WOK', wkX, wkY + 66, 12, '#f7efdb', 800, 'center');
-  ctx.restore();
-  state.hotspots.push({ x: wkX - 56, y: wkY - 20, w: 112, h: 100, action: 'station:WOK', label: 'WOK — toss it fast' });
-  // Coffee drip, right end.
-  const cfX = 880, cfY = 470;
-  ctx.save();
-  ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(cfX, cfY + 52, 30, 8, 0, 0, 7); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(cfX - 16, cfY - 30); ctx.lineTo(cfX + 16, cfY - 30); ctx.lineTo(cfX + 10, cfY + 46); ctx.lineTo(cfX - 10, cfY + 46); ctx.closePath();
-  ctx.fillStyle = '#f7efdb'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
-  ctx.fillStyle = '#3a2418'; ctx.fillRect(cfX - 8, cfY + 18, 16, 24);
-  text(ctx, 'COFFEE DRIP', cfX, cfY + 66, 11, '#f7efdb', 800, 'center');
-  ctx.restore();
-  state.hotspots.push({ x: cfX - 24, y: cfY - 34, w: 48, h: 100, action: 'station:DRIP', label: 'COFFEE DRIP — slow drip, sweet payoff' });
-  // Chef stands at the counter.
-  drawChef(ctx, state.chefX, 540, 0.9, state.chefDir, !!state.cooking);
-  text(ctx, 'CHEF BẢO · YOU', state.chefX, 566, 11, '#f7efdb', 800, 'center');
-  // Combo banner (suppressed on the cover — the poster thesis says ×8).
-  if (state.combo >= 2 && !state.coverMode) {
-    panel(ctx, 380, 356, 368, 44, state.combo >= 8 ? RED : GOLD, INK, 3);
-    text(ctx, 'ROLLING BOIL! ×' + state.combo, 564, 379, 26, state.combo >= 8 ? '#f7efdb' : INK, 800, 'center');
-  }
-  // Route plan dots (suppressed on the cover and signature shots — the
-  // poster thesis sits there instead).
-  if (!state.coverMode && !state.signatureMode) {
-    text(ctx, 'ROUTE PLAN · 3 STOPS · 0.9s', 515, 412, 10, '#f7efdb', 800, 'center');
-    ctx.fillStyle = GOLD;
-    for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(500 + i * 64, 436, 7, 0, 7); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke(); }
-  }
-  // Right column: boarding next + refits mini.
-  panel(ctx, 922, 328, 342, 150);
-  text(ctx, 'BOARDING NEXT', 936, 344, 12, TEAL);
-  text(ctx, String(state.boarding.length), 1250, 344, 12, RED, 800, 'right');
-  const board = state.boarding.length ? state.boarding : [{ name: 'COMMUTER', likes: 'pho-bo', in: 5 }, { name: 'BACKPACKER', likes: 'banh-mi', in: 12 }, { name: 'COMMUTER', likes: 'banh-mi', in: 19 }];
-  board.slice(0, 3).forEach((b, i) => {
-    const y = 360 + i * 38;
-    drawPassenger(ctx, 958, y + 22, 0.55, b.name, null);
-    text(ctx, b.name, 984, y + 12, 12, INK);
-    text(ctx, 'WANTS ' + dishById(b.likes).name, 984, y + 28, 10, '#6a5a44');
-    text(ctx, Math.max(Math.ceil(b.in), 1) + 's', 1248, y + 20, 13, RED, 800, 'right');
-  });
-  panel(ctx, 922, 486, 342, 96);
-  text(ctx, 'REFITS', 936, 502, 12, TEAL);
-  text(ctx, state.refitsOwned.length + '/18', 1250, 502, 12, RED, 800, 'right');
-  ['COPPER 2/6', 'ENAMEL 2/6', 'EXPRESS 2/6'].forEach((s, i) => {
-    rr(ctx, 936 + i * 110, 516, 100, 52, 8);
-    ctx.fillStyle = ['#2e8f6e', '#3a6ea5', '#5b2a6e'][i]; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, s.split(' ')[0], 986 + i * 110, 532, 11, '#f7efdb', 800, 'center');
-    text(ctx, s.split(' ')[1], 986 + i * 110, 552, 13, GOLD, 800, 'center');
-  });
-  // Dialogue.
-  drawDialogue(ctx, state, 214, 590, 700);
-  // Bottom row: ingredients, plating, the pass. All 20 bowls are
-  // reachable on two pages of 10 — every recipe is completable.
-  panel(ctx, 16, 590, 190, 110);
-  text(ctx, 'INGREDIENTS · ' + (state.ingPage + 1) + '/2', 28, 606, 11, TEAL);
-  rr(ctx, 148, 594, 22, 20, 5); ctx.fillStyle = '#e8dcc2'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  text(ctx, '◀', 159, 605, 11, INK, 800, 'center');
-  state.hotspots.push({ x: 148, y: 594, w: 22, h: 20, action: 'bowls-prev', label: 'Previous bowls page' });
-  rr(ctx, 174, 594, 22, 20, 5); ctx.fillStyle = '#e8dcc2'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-  text(ctx, '▶', 185, 605, 11, INK, 800, 'center');
-  state.hotspots.push({ x: 174, y: 594, w: 22, h: 20, action: 'bowls-next', label: 'Next bowls page — bowls 11-20' });
-  INGREDIENTS.slice(state.ingPage * 10, state.ingPage * 10 + 10).forEach((ing, i) => {
-    const x = 30 + (i % 5) * 36, y = 620 + Math.floor(i / 5) * 38;
-    ctx.beginPath(); ctx.arc(x + 12, y + 12, 13, 0, 7); ctx.fillStyle = '#fff8ea'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    ctx.fillStyle = ['#e8a13c', '#f2d8a0', '#d8402b', '#2e8f6e', '#8a5a3c'][i % 5];
-    ctx.beginPath(); ctx.arc(x + 12, y + 12, 7, 0, 7); ctx.fill();
-    text(ctx, ing.code, x + 12, y - 8, 9, INK, 800, 'center');
-    const bowlLabel = ing.id === 'noodle' ? 'NOODLE' : ing.id === 'paper' ? 'PAPER' : ing.name.split(' ')[0];
-    text(ctx, bowlLabel, x + 12, y + 30, 7, INK, 700, 'center');
-    state.hotspots.push({ x: x - 1, y: y - 1, w: 26, h: 26, action: 'gather:' + ing.id, label: ing.name + ' — click to add to the plate' });
-  });
-  panel(ctx, 214, 672, 340, 28, state.plateDone > 0 ? '#ffe9a8' : CREAM);
-  text(ctx, 'PLATING · MID-ASSEMBLY ' + state.plateDone + '/' + (state.activeDish ? plateSteps(state, state.activeDish) : 5), 228, 686, 12, INK);
-  if (state.activeDish) {
-    const steps = state.activeDish.plate.slice(0, plateSteps(state, state.activeDish));
-    const want = steps[state.plateDone];
-    if (want) text(ctx, 'NEXT: ' + ingredientName(want), 546, 686, 12, RED, 800, 'right');
-    else text(ctx, 'READY — SERVE!', 546, 686, 12, '#2e8f6e', 800, 'right');
-  }
-  panel(ctx, 922, 590, 342, 110, '#ffe9a8');
-  text(ctx, 'THE PASS · READY TO SERVE ' + (state.orders.filter((o) => o.stage === 'ready').length), 936, 606, 12, TEAL);
-  text(ctx, 'ORDER UP!', 1093, 646, 30, RED, 800, 'center');
-  text(ctx, state.popups.length ? state.popups[state.popups.length - 1].text : 'LAST: ' + (state.lastServed || '—') + (state.lastTipPaid ? ' · TIP PAID' : ''), 1093, 676, 13, INK, 800, 'center');
-  state.hotspots.push({ x: 922, y: 590, w: 342, h: 110, action: 'serve', label: 'THE PASS — click to serve the ready plate (Enter)' });
-  if (!state.coverMode) drawInventory(ctx, state, 16, 706, 500);
-  if (!state.signatureMode) text(ctx, 'CHOP ' + (state.activeDish ? state.chopDone + '/' + chopsNeeded(state, state.activeDish) : '—') + ' · PLATE ' + state.plateDone + '/' + (state.activeDish ? plateSteps(state, state.activeDish) : 5) + ' · COMBO ×' + state.combo + (state.combo >= 8 ? ' (MAX)' : ''), 540, 738, 13, '#f7efdb');
-  // Popups are shown where they belong: as the "+points" line inside THE
-  // PASS panel (drawn above), not floating over the tickets.
-  drawKeyHints(ctx, 766);
-  grain(ctx, W, H, 1740 + state.leg);
-  vignette(ctx, W, H);
+  ctx.moveTo(514, 158);
+  ctx.bezierCurveTo(510, 176, 516, 190, 528, 192);
+  ctx.lineTo(550, 192);
+  ctx.bezierCurveTo(562, 190, 568, 176, 564, 158);
+  ctx.bezierCurveTo(556, 150, 522, 150, 514, 158);
+  ctx.closePath();
+  ctx.fill();
+  // Ink surface with a sheen.
+  ctx.fillStyle = '#0c0a08';
+  ctx.beginPath(); ctx.ellipse(539, 157, 24, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(246,241,227,0.35)';
+  ctx.beginPath(); ctx.ellipse(532, 155, 8, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+  // Red label band.
+  ctx.fillStyle = RED;
+  ctx.fillRect(520, 172, 38, 12);
+  text(ctx, 'INK', 539, 181, `900 8px ${SERIF}`, CREAM, 'center');
 }
 
-export function drawRefit(ctx, state, t) {
-  drawSunset(ctx, W, H, 280, false);
-  ctx.fillStyle = 'rgba(20,10,40,0.55)'; ctx.fillRect(0, 0, W, 120);
-  text(ctx, 'DEPOT REFIT', W / 2, 48, 54, '#f7efdb', 800, 'center');
-  panel(ctx, 500, 82, 280, 34, RED, GOLD, 2);
-  text(ctx, 'PICK 1 OF 3', 640, 100, 20, '#f7efdb', 800, 'center');
-  const nextLeg = LEGS[state.leg]; // state.leg is 1-based; LEGS[state.leg] is the next leg
-  const depot = LEGS[state.leg - 1].to;
-  text(ctx, depot + ' DEPOT · ' + (nextLeg ? 'NEXT: LEG ' + (state.leg + 1) + '/7 ' + nextLeg.from + ' → ' + nextLeg.to : 'FINAL LEG DONE — SÀI GÒN') + ' · TIPS IN THE TIN ' + state.tips.toLocaleString('en-US') + ' · REROLL [X] 150', W / 2, 132, 13, '#fff3c4', 800, 'center');
-  const choices = state.refitChoices.length ? state.refitChoices : [REFITS[0], REFITS[1], REFITS[12]];
-  choices.forEach((refit, i) => {
-    const x = 130 + i * 360, y = 160, w = 320, h = 380;
-    panel(ctx, x, y, w, h);
-    ctx.fillStyle = refit.rarity === 'RARE' ? '#5b2a6e' : '#2e8f6e'; ctx.fillRect(x, y, w, 30);
-    text(ctx, refit.rarity, x + w / 2, y + 16, 13, '#f7efdb', 800, 'center');
-    ctx.fillStyle = refit.set === 'COPPER KITCHEN' ? '#c96a2e' : refit.set === 'BLUE ENAMEL SERVICE' ? '#3a6ea5' : '#5b2a6e';
-    ctx.fillRect(x, y + 30, w, 26);
-    text(ctx, refit.set, x + w / 2, y + 44, 12, '#f7efdb', 800, 'center');
-    ctx.beginPath(); ctx.arc(x + w / 2, y + 130, 52, 0, 7);
-    ctx.fillStyle = '#2e8f6e'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
-    text(ctx, refit.name.split(' ')[0][0], x + w / 2, y + 132, 40, '#f7efdb', 800, 'center');
-    text(ctx, refit.name, x + w / 2, y + 210, 22, INK, 800, 'center');
-    ctx.save();
-    ctx.font = '700 15px Georgia, serif'; ctx.fillStyle = INK; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    wrapText(ctx, refit.text, x + 24, y + 240, w - 48, 20);
-    ctx.restore();
-    if (refit.set === 'NIGHT EXPRESS') {
-      panel(ctx, x + 24, y + 300, w - 48, 26, '#ffe9a8', RED, 2);
-      text(ctx, 'SET BONUS: ALL POINTS +10%', x + w / 2, y + 314, 11, RED, 800, 'center');
-    }
-    panel(ctx, x + 70, y + 336, 180, 32, RED, GOLD, 2);
-    text(ctx, 'TAKE IT', x + 160, y + 353, 16, '#f7efdb', 800, 'center');
-    text(ctx, String(i + 1), x + 236, y + 353, 14, INK, 800, 'center');
-    state.hotspots.push({ x: x + 70, y: y + 336, w: 180, h: 32, action: 'refit:' + i, label: refit.name + ' — ' + refit.text });
-  });
-  // Owned refits strip.
-  panel(ctx, 130, 556, 1020, 60, NAVY, GOLD, 2);
-  text(ctx, 'REFITS ' + state.refitsOwned.length + '/18', 146, 578, 14, '#f7efdb');
-  state.refitsOwned.slice(0, 12).forEach((id, i) => {
-    ctx.beginPath(); ctx.arc(300 + i * 56, 586, 20, 0, 7); ctx.fillStyle = '#2e8f6e'; ctx.fill(); ctx.strokeStyle = GOLD; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, REFITS.find((r) => r.id === id).name[0], 300 + i * 56, 587, 14, '#f7efdb', 800, 'center');
-  });
-  // Set bonus bars.
-  const sets = [['COPPER KITCHEN', '2 PIECES · GRILL WINDOW +20%', '3 PIECES · WOK JOBS 15% FASTER', '#c96a2e'], ['BLUE ENAMEL SERVICE', '2 PIECES · TIPS +15%', '3 PIECES · EVERYONE WAITS 10% LONGER', '#3a6ea5'], ['NIGHT EXPRESS', '2 PIECES · WALK 10% FASTER', '3 PIECES · ALL POINTS +10%', '#5b2a6e']];
-  const setCount = (name) => state.refitsOwned.filter((id) => REFITS.find((r) => r.id === id).set === name).length;
-  sets.forEach(([name, two, three, color], i) => {
-    const x = 130 + i * 346;
-    panel(ctx, x, 628, 330, 66, NAVY, color, 2);
-    text(ctx, name + ' ' + setCount(name) + '/6', x + 12, 644, 12, '#f7efdb');
-    text(ctx, two, x + 12, 662, 10, GOLD);
-    text(ctx, three, x + 12, 680, 10, '#bcd0e8');
-  });
-  panel(ctx, 1080, 160, 70, 34, RED, GOLD, 2);
-  text(ctx, 'REROLL', 1115, 178, 11, '#f7efdb', 800, 'center');
-  state.hotspots.push({ x: 1080, y: 160, w: 70, h: 34, action: 'reroll', label: 'Reroll the three cards — 150 tips, or free with Map of the Line' });
-  drawKeyHints(ctx, 766);
-  grain(ctx, W, H, 1740);
-  vignette(ctx, W, H);
-  void t;
-}
-
-export function drawResults(ctx, state) {
-  ctx.fillStyle = '#2b2350'; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#3c2350'; ctx.fillRect(0, 0, 60, H);
-  ctx.fillStyle = '#3c2350'; ctx.fillRect(W - 60, 0, 60, H);
-  // A loss gets a loss heading, never a first-class one.
-  const heading = state.gameOver === 'win' ? 'LAST STOP, FIRST CLASS' : state.gameOver === 'lose-mood' ? 'THE CAR WENT QUIET' : 'TOO MANY WALKOUTS';
-  text(ctx, heading, W / 2, 56, 58, GOLD, 800, 'center');
-  text(ctx, state.gameOver === 'win' ? 'SÀI GÒN · 7/7 LEGS · FINAL · SEED 1740' : 'RUN ENDED · LEG ' + state.leg + '/7 · FINAL · SEED 1740', W / 2, 96, 14, '#f7efdb', 800, 'center');
-  // Paper sheet.
-  panel(ctx, 70, 116, 1140, 560, CREAM);
-  // Grade stamp.
-  ctx.save();
-  ctx.translate(150, 210); ctx.rotate(-0.06);
-  rr(ctx, -58, -58, 116, 116, 12); ctx.fillStyle = RED; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.stroke();
-  text(ctx, state.grade || 'S', 0, 4, 84, '#f7efdb', 800, 'center');
-  ctx.restore();
-  text(ctx, 'GRADE', 150, 286, 12, INK, 800, 'center');
-  text(ctx, 'FINAL SCORE', 300, 170, 14, INK);
-  text(ctx, (state.finalScore ?? state.score).toLocaleString('en-US'), 300, 214, 52, RED, 800, 'left');
-  if (state.newBest) {
-    ctx.save(); ctx.translate(560, 282); ctx.rotate(-0.12);
-    rr(ctx, -90, -20, 180, 40, 6); ctx.fillStyle = 'rgba(247,239,219,0.9)'; ctx.fill();
-    ctx.strokeStyle = RED; ctx.lineWidth = 3; ctx.stroke();
-    text(ctx, 'NEW BEST!', 0, 2, 22, RED, 800, 'center');
-    ctx.restore();
-  }
-  const stats = [
-    ['LEGS', state.leg + '/7'], ['PLATES SERVED', String(state.plates)], ['BEST STREAK · PLATES', String(state.bestStreak)], ['PERFECT PLATES', String(state.perfectPlates)],
-    ['ON TIME', (state.onTimePct ?? 0) + '%'], ['WALKOUTS', String(state.walkouts)], ['TIME', fmtTime(state.timePlayed)], ['TIPS', '+' + state.tips.toLocaleString('en-US')],
+// A stack of fresh sheets, top one already mastheaded. Decoration only.
+function drawPaperStack(ctx) {
+  ctx.fillStyle = 'rgba(23,21,15,0.14)';
+  ctx.beginPath(); ctx.ellipse(654, 197, 46, 5, 0, 0, Math.PI * 2); ctx.fill();
+  const sheets = [
+    { x: 610, y: 170, w: 88, h: 22, c: '#efe4c2' },
+    { x: 614, y: 156, w: 86, h: 20, c: '#f3ead0' },
+    { x: 610, y: 142, w: 88, h: 20, c: '#f7efdb' },
+    { x: 616, y: 124, w: 84, h: 24, c: '#fffdf4' },
   ];
-  stats.forEach(([label, val], i) => {
-    const x = 640 + (i % 4) * 140, y = 140 + Math.floor(i / 4) * 64;
-    panel(ctx, x, y, 128, 54, TEAL, GOLD, 2);
-    text(ctx, label, x + 64, y + 14, 9, '#bcd0e8', 800, 'center');
-    text(ctx, val, x + 64, y + 36, 20, GOLD, 800, 'center');
+  sheets.forEach((s) => {
+    ctx.fillStyle = s.c;
+    rr(ctx, s.x, s.y, s.w, s.h, 3);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(23,21,15,0.25)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
   });
-  // Score by leg chart — the run's own leg scores, nothing invented.
-  text(ctx, 'SCORE BY LEG', 300, 300, 14, INK);
-  const bars = state.legScores.length ? state.legScores : [0];
-  const max = Math.max(...bars, 1);
-  bars.forEach((v, i) => {
-    const x = 300 + i * 78, h = 90 * (v / max), y = 400 - h;
-    ctx.fillStyle = i === 6 ? RED : GOLD; ctx.fillRect(x, y, 56, h);
-    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(x, y, 56, h);
-    text(ctx, String(i + 1), x + 28, 414, 12, INK, 800, 'center');
+  text(ctx, 'CLEAVE', 658, 139, `900 11px ${SERIF}`, RED, 'center');
+  ctx.strokeStyle = 'rgba(23,21,15,0.35)';
+  [143, 147].forEach((y) => {
+    ctx.beginPath(); ctx.moveTo(622, y); ctx.lineTo(694, y); ctx.stroke();
   });
-  text(ctx, Math.max(...bars).toLocaleString('en-US'), 860, 316, 11, INK, 800, 'right');
-  // Rushes — FED only when that rush was actually completed in the run.
-  text(ctx, 'RUSHES ' + state.rushDone.length + '/5', 90, 466, 14, INK);
-  RUSHES.forEach((r, i) => {
-    const x = 90 + i * 130;
-    const done = state.rushDone.includes(r.id);
-    drawPassenger(ctx, x + 40, 532, 0.8, r.id === 'critic' ? 'CRITIC' : r.id === 'wedding' ? 'BRIDE' : 'TOURIST', null);
-    panel(ctx, x + 8, 534, 64, 20, done ? '#2e8f6e' : '#8a7a5a', INK, 2);
-    text(ctx, done ? 'FED' : 'MISSED', x + 40, 545, 10, '#f7efdb', 800, 'center');
-    text(ctx, r.name, x + 40, 566, 10, INK, 800, 'center');
+}
+
+// The dialogue bubble: Elias speaks the twist himself.
+function drawDialogue(ctx) {
+  const bx = 716, by = 60, bw = 336, bh = 94;
+  // Tail toward Elias (two outer edges only; the bubble stroke closes it).
+  ctx.fillStyle = PANEL;
+  ctx.beginPath();
+  ctx.moveTo(1040, 92);
+  ctx.lineTo(1084, 100);
+  ctx.lineTo(1044, 122);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(1040, 92); ctx.lineTo(1084, 100); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(1084, 100); ctx.lineTo(1044, 122); ctx.stroke();
+  rr(ctx, bx, by, bw, bh, 12);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, 'ELIAS \u00B7 MASTER PRINTER', bx + 16, by + 22, `900 11px ${SERIF}`, RED);
+  text(ctx, 'THE TYPE IS SET \u2014', bx + 16, by + 44, `900 16px ${SERIF}`, RED);
+  text(ctx, 'ONLY THE SPACES MOVE.', bx + 16, by + 63, `900 16px ${SERIF}`, RED);
+  text(ctx, 'Mind the ink \u2014 every print costs a drop.', bx + 16, by + 84, `italic 400 12px ${SERIF}`, MUTED);
+}
+
+// Elias, Master Printer, standing at his press and pointing at the work.
+function drawPrinter(ctx) {
+  // Bust, enlarged ~1.35x: the waist is anchored at the scene floor
+  // (y 204) and the legs are cropped by the frame edge — the same bust
+  // convention as the title screen. The cap stays inside the band.
+  ctx.save();
+  ctx.translate(1150, 204);
+  ctx.scale(1.35, 1.35);
+  ctx.translate(-1150, -166);
+  // Pointing arm (viewer left): shoulder to the press.
+  ctx.strokeStyle = '#2b251b';
+  ctx.lineWidth = 15;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(1112, 122);
+  ctx.quadraticCurveTo(1092, 126, 1076, 134);
+  ctx.stroke();
+  ctx.fillStyle = '#e0aa72';
+  ctx.beginPath(); ctx.arc(1072, 135, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#e0aa72';
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(1066, 134); ctx.lineTo(1056, 132); ctx.stroke();
+  // Other arm down at his side (hand kept inside the band).
+  ctx.strokeStyle = '#2b251b';
+  ctx.lineWidth = 15;
+  ctx.beginPath();
+  ctx.moveTo(1194, 122);
+  ctx.quadraticCurveTo(1206, 136, 1204, 150);
+  ctx.stroke();
+  ctx.fillStyle = '#e0aa72';
+  ctx.beginPath(); ctx.arc(1204, 154, 8, 0, Math.PI * 2); ctx.fill();
+  // Torso: shirt + apron, bezier sides.
+  const ag = ctx.createLinearGradient(1100, 106, 1200, 168);
+  ag.addColorStop(0, '#fbf7ea');
+  ag.addColorStop(1, '#e7d9b4');
+  ctx.fillStyle = ag;
+  ctx.beginPath();
+  ctx.moveTo(1104, 110);
+  ctx.bezierCurveTo(1120, 104, 1180, 104, 1196, 110);
+  ctx.bezierCurveTo(1202, 132, 1200, 150, 1196, 166);
+  ctx.lineTo(1104, 166);
+  ctx.bezierCurveTo(1100, 150, 1098, 132, 1104, 110);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(23,21,15,0.4)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Apron straps + pocket.
+  ctx.strokeStyle = '#8a7a68';
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(1124, 110); ctx.lineTo(1120, 132); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(1176, 110); ctx.lineTo(1180, 132); ctx.stroke();
+  ctx.strokeStyle = 'rgba(23,21,15,0.35)';
+  ctx.lineWidth = 1;
+  rr(ctx, 1178, 140, 16, 14, 2);
+  ctx.stroke();
+  // Collar.
+  ctx.fillStyle = '#fbf7ea';
+  ctx.beginPath();
+  ctx.moveTo(1140, 106);
+  ctx.lineTo(1150, 116);
+  ctx.lineTo(1160, 106);
+  ctx.closePath();
+  ctx.fill();
+  drawEliasHead(ctx, 1154, 86, 1);
+  ctx.restore();
+}
+
+// A tiny mouse-pointer cursor, drawn in vector so it renders identically
+// everywhere. Tip at (x, y), body extends down-right from the tip.
+function drawCursor(ctx, x, y) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y + 11);
+  ctx.lineTo(x + 3.2, y + 8.2);
+  ctx.lineTo(x + 5, y + 12.3);
+  ctx.lineTo(x + 7.3, y + 11.4);
+  ctx.lineTo(x + 5.5, y + 7.8);
+  ctx.lineTo(x + 8.7, y + 7.8);
+  ctx.closePath();
+  ctx.fillStyle = '#fffdf4';
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 1.2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The print-shop scene strip across the top of the play screen.
+function drawScene(ctx, state) {
+  // Wall + floor.
+  ctx.fillStyle = '#e9ddbd';
+  ctx.fillRect(0, 54, W, 122);
+  const fl = ctx.createLinearGradient(0, 176, 0, 204);
+  fl.addColorStop(0, '#d3bd8d');
+  fl.addColorStop(1, '#b3945f');
+  ctx.fillStyle = fl;
+  ctx.fillRect(0, 176, W, 28);
+  ctx.strokeStyle = 'rgba(93,61,34,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, 176.5); ctx.lineTo(W, 176.5); ctx.stroke();
+  // Floor plank seams.
+  ctx.strokeStyle = 'rgba(93,61,34,0.18)';
+  for (let x = 90; x < W; x += 130) {
+    ctx.beginPath(); ctx.moveTo(x, 178); ctx.lineTo(x + 14, 204); ctx.stroke();
+  }
+  // Soft light wash from the left.
+  const wash = ctx.createLinearGradient(0, 54, 420, 54);
+  wash.addColorStop(0, 'rgba(255,250,230,0.55)');
+  wash.addColorStop(1, 'rgba(255,250,230,0)');
+  ctx.fillStyle = wash;
+  ctx.fillRect(0, 54, 420, 122);
+
+  drawPress(ctx);
+  drawTypeCase(ctx);
+  drawInkPot(ctx);
+  drawPaperStack(ctx);
+  drawDialogue(ctx);
+  drawPrinter(ctx);
+  // Hotspot nameplates on the floor band — built to read as buttons:
+  // solid fill, a 2px red border and a soft drop shadow. The press pill
+  // also carries a tiny click cursor inside it.
+  [['THE PRESS \u00B7 PRINT', 144], ['TYPE CASE \u00B7 CLEAR', 375], ['INK POT \u00B7 PEEK', 539]].forEach(([label, cx], i) => {
+    ctx.font = `900 11px ${SERIF}`;
+    const tw = ctx.measureText(label).width;
+    const glyph = i === 0 ? 20 : 0; // room for the click cursor on the press pill
+    const w = tw + 16 + glyph;
+    const px = cx - w / 2;
+    ctx.save();
+    ctx.shadowColor = 'rgba(23,21,15,0.35)';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 2;
+    rr(ctx, px, 190, w, 17, 8);
+    ctx.fillStyle = '#fdf9ec';
+    ctx.fill();
+    ctx.restore();
+    rr(ctx, px, 190, w, 17, 8);
+    ctx.strokeStyle = RED;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (i === 0) {
+      drawCursor(ctx, px + 7, 192);
+      text(ctx, label, cx + 10, 202, `900 11px ${SERIF}`, RED, 'center');
+    } else {
+      text(ctx, label, cx, 202, `900 11px ${SERIF}`, RED, 'center');
+    }
   });
-  // Feats + dishes.
-  text(ctx, 'FEATS THIS RUN ' + state.feats.length + '/20', 90, 600, 14, INK);
-  for (let i = 0; i < 20; i++) {
-    const x = 300 + i * 36;
+  // Scene hotspots — real actions, the same as the buttons below.
+  state.hotspots.push({ x: 36, y: 64, w: 216, h: 132, action: 'light', label: 'the press — PRINT (Enter)' });
+  state.hotspots.push({ x: 282, y: 116, w: 186, h: 80, action: 'clear', label: 'type case — CLEAR' });
+  state.hotspots.push({ x: 500, y: 136, w: 78, h: 60, action: 'peek', label: 'ink pot — PEEK (H)' });
+}
+
+// Composing stick holding the word CLEAVE in loose type (inventory).
+function drawStick(ctx, x, y) {
+  const g = ctx.createLinearGradient(x, y, x, y + 24);
+  g.addColorStop(0, '#4a4034');
+  g.addColorStop(1, '#17150f');
+  ctx.fillStyle = g;
+  rr(ctx, x, y, 236, 24, 4);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(246,241,227,0.4)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  'CLEAVE'.split('').forEach((ch, i) => {
+    const tx = x + 10 + i * 30;
+    ctx.fillStyle = '#f6f1e3';
+    rr(ctx, tx, y + 3, 26, 18, 2);
+    ctx.fill();
+    text(ctx, ch, tx + 13, y + 17, `900 13px ${SERIF}`, INK, 'center');
+  });
+}
+
+// Ink bottle for the tray; its fill shows the ink left on this line.
+function drawTrayBottle(ctx, x, y, power) {
+  const g = ctx.createLinearGradient(x, y, x + 44, y + 32);
+  g.addColorStop(0, '#4a3a28');
+  g.addColorStop(1, '#241a10');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(x + 4, y + 8);
+  ctx.bezierCurveTo(x, y + 20, x + 4, y + 30, x + 12, y + 32);
+  ctx.lineTo(x + 32, y + 32);
+  ctx.bezierCurveTo(x + 40, y + 30, x + 44, y + 20, x + 40, y + 8);
+  ctx.bezierCurveTo(x + 34, y + 2, x + 10, y + 2, x + 4, y + 8);
+  ctx.closePath();
+  ctx.fill();
+  // Ink level inside the bottle.
+  const level = 6 + (power / POWER_MAX) * 20;
+  ctx.fillStyle = '#0c0a08';
+  ctx.beginPath();
+  ctx.ellipse(x + 22, y + 32 - level / 2 + 2, 15, level / 2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = RED;
+  ctx.fillRect(x + 10, y + 16, 24, 9);
+  text(ctx, 'INK', x + 22, y + 23, `900 7px ${SERIF}`, CREAM, 'center');
+}
+
+// ---- PLAY ---------------------------------------------------------------
+
+function drawPlay(ctx, state) {
+  drawPaper(ctx);
+  drawHeader(ctx, state);
+  state.hotspots = [];
+  drawScene(ctx, state);
+
+  const line = currentLine(state);
+  const act = actOf(state.lineIndex);
+  const value = lineValue(state.lineIndex);
+
+  // Board panel.
+  const bx = 24, by = 220, bw = 812, bh = 170;
+  rr(ctx, bx, by, bw, bh, 10);
+  ctx.fillStyle = PAPER_DK;
+  ctx.fill();
+  ctx.strokeStyle = RULE;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  // Bezier flourishes along the panel's top edge.
+  ctx.strokeStyle = 'rgba(179,39,30,0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(bx + 18, by + 14);
+  ctx.bezierCurveTo(bx + 120, by + 4, bx + 220, by + 22, bx + 330, by + 10);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(bx + bw - 18, by + 14);
+  ctx.bezierCurveTo(bx + bw - 120, by + 4, bx + bw - 220, by + 22, bx + bw - 330, by + 10);
+  ctx.stroke();
+
+  // Tiles — big, ~100px tall, so they dominate the frame.
+  const n = line.str.length;
+  const tileW = n <= 7 ? 76 : n === 8 ? 72 : n === 9 ? 70 : 68;
+  const tileH = 100;
+  const tileY = by + 24;
+  const boardCx = bx + bw / 2;
+  const peekGaps = state.peekReveal ? state.peekReveal.gaps : [];
+  const laid = drawTiles(ctx, state, line.str, state.gaps, boardCx, tileY, tileW, tileH, 62, {
+    cursorGap: state.cursorGap, peekGaps, showCursor: !line.cleared,
+  });
+  drawWordMarks(ctx, laid.spans, tileY + tileH + 12);
+
+  // Gap hotspots (click a gap to put a space in or take it out).
+  for (let i = 0; i < line.str.length - 1; i++) {
+    const t = laid.tiles[i];
+    const gw = state.gaps[i] ? 30 : 12;
+    state.hotspots.push({
+      x: t.x + t.w - 2, y: tileY - 6, w: gw + 4, h: tileH + 12,
+      action: 'gap', arg: i, label: 'gap ' + (i + 1),
+    });
+  }
+
+  // Proof panel. The LINE CLEARED stamp lives here now (right end) so it
+  // never covers the word marks; the SET/MISPRINT stamp takes its place.
+  const px = 24, py = 406, pw = 812, ph = 64;
+  rr(ctx, px, py, pw, ph, 10);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = RULE;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  text(ctx, 'PROOF \u00B7 prints as', px + 20, py + 22, `700 13px ${SERIF}`, MUTED);
+  const proofText = chunksOf(state).join(' ');
+  text(ctx, proofText, px + 20, py + 54, `900 30px ${SERIF}`, INK);
+  if (state.clearedBanner) {
+    drawStamp(ctx, px + pw - 150, py + ph / 2 + 4, `${state.clearedBanner.text} +${state.clearedBanner.pts}`, -2);
+  } else if (state.stamp) {
+    drawStamp(ctx, px + pw - 130, py + ph / 2 + 4, state.stamp.text);
+  }
+
+  // Buttons + ink.
+  const btnY = 486;
+  const b1 = drawButton(ctx, state, 24, btnY, 180, 48, 'PRINT', 'light', 'Enter');
+  state.hotspots.push({ ...b1, action: 'light', label: 'light' });
+  const b2 = drawButton(ctx, state, 216, btnY, 130, 48, 'PEEK', 'peek', 'H');
+  state.hotspots.push({ ...b2, action: 'peek', label: 'peek' });
+  const b3 = drawButton(ctx, state, 358, btnY, 140, 48, 'CLEAR', 'clear', '\u232B');
+  state.hotspots.push({ ...b3, action: 'clear', label: 'clear' });
+  // Ink dots.
+  const inkX = 560;
+  text(ctx, 'INK', inkX, btnY + 29, `900 16px ${SERIF}`, INK);
+  for (let i = 0; i < POWER_MAX; i++) {
+    const cx = inkX + 52 + i * 30;
+    const cy = btnY + 24;
     ctx.beginPath();
-    for (let k = 0; k < 6; k++) {
-      const a = (k / 6) * Math.PI * 2 - Math.PI / 2;
-      const px = x + Math.cos(a) * 13, py = 612 + Math.sin(a) * 13;
-      if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+    if (i < state.power) { ctx.fillStyle = INK; ctx.fill(); }
+    else { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke(); }
+  }
+  text(ctx, `${state.power} left`, inkX + 52 + POWER_MAX * 30 + 8, btnY + 29, `700 16px ${SERIF}`, MUTED);
+
+  // Hint line.
+  text(ctx, 'Click a gap to move a space \u00B7 Enter prints \u00B7 H peeks \u00B7 the press, ink pot & type case work too',
+    24, 548, `400 14px ${SERIF}`, MUTED);
+  state.hotspots.push({ x: 700, y: 536, w: 116, h: 22, action: 'rules', label: '? rules' });
+  text(ctx, '? rules', 700, 548, `700 14px ${SERIF}`, RED);
+
+
+  // Tonight chips.
+  text(ctx, 'TONIGHT \u00B7 NINE LINES IN THREE ACTS', 24, 570, `900 14px ${SERIF}`, INK);
+  const chipW = 83, chipGap = 7.5, chipY = 578, chipH = 54;
+  for (let i = 0; i < 9; i++) {
+    const cx0 = 24 + i * (chipW + chipGap);
+    const l = state.lines[i];
+    const isCurrent = i === state.lineIndex;
+    rr(ctx, cx0, chipY, chipW, chipH, 6);
+    if (l.cleared) { ctx.fillStyle = '#e3ecd9'; ctx.fill(); ctx.strokeStyle = GREEN; }
+    else if (isCurrent) { ctx.fillStyle = PANEL; ctx.fill(); ctx.strokeStyle = RED; }
+    else { ctx.fillStyle = PANEL; ctx.fill(); ctx.strokeStyle = RULE; }
+    ctx.lineWidth = isCurrent || l.cleared ? 2 : 1;
+    ctx.stroke();
+    const roman = ['I', 'II', 'III'][Math.floor(i / 3)];
+    text(ctx, `${roman} \u00B7 ${i + 1}`, cx0 + chipW / 2, chipY + 16, `700 12px ${SERIF}`, MUTED, 'center');
+    if (l.cleared) {
+      text(ctx, `\u2713 ${l.set.filter(Boolean).length}/${l.readings.length}`, cx0 + chipW / 2, chipY + 33, `700 14px ${SERIF}`, GREEN, 'center');
+      text(ctx, `+${l.score}`, cx0 + chipW / 2, chipY + 49, `700 13px ${SERIF}`, GREEN, 'center');
+    } else if (isCurrent) {
+      text(ctx, 'ON THE RAIL', cx0 + chipW / 2, chipY + 33, `900 11px ${SERIF}`, RED, 'center');
+      text(ctx, `${l.readings.length} readings`, cx0 + chipW / 2, chipY + 49, `400 11px ${SERIF}`, MUTED, 'center');
+    } else {
+      text(ctx, `${l.str.length} letters`, cx0 + chipW / 2, chipY + 33, `400 12px ${SERIF}`, MUTED, 'center');
+      text(ctx, `${l.readings.length} readings`, cx0 + chipW / 2, chipY + 49, `400 11px ${SERIF}`, MUTED, 'center');
     }
-    ctx.closePath();
-    ctx.fillStyle = i < state.feats.length ? RED : '#d8cdb2'; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, '★', x, 613, 11, '#f7efdb', 800, 'center');
   }
-  text(ctx, 'DISHES SERVED ' + state.dishesServed.length + '/16', 90, 646, 14, INK);
-  DISHES.forEach((d, i) => {
-    drawDishIcon(ctx, d.id, 320 + i * 52, 646, 0.55);
+  const footer = `CLEAVE \u00B7 a word game of moving spaces \u00B7 NIGHT No. ${state.nightNo} \u00B7 replay with ?seed=${state.seed}` + (state.muted ? ' \u00B7 MUTED' : '');
+  text(ctx, footer, 24, 646, `400 13px ${SERIF}`, MUTED);
+
+  // Printer's tray — the inventory strip (two usable objects).
+  const ix = 24, iy = 660, iw = 812, ih = 76;
+  const tg = ctx.createLinearGradient(0, iy, 0, iy + ih);
+  tg.addColorStop(0, '#8a6238');
+  tg.addColorStop(1, '#5d3d22');
+  rr(ctx, ix, iy, iw, ih, 10);
+  ctx.fillStyle = tg;
+  ctx.fill();
+  ctx.strokeStyle = WOOD_DK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, "PRINTER'S TRAY", ix + 16, iy + 20, `900 12px ${SERIF}`, '#f6f1e3');
+  drawStick(ctx, 44, iy + 26);
+  text(ctx, 'COMPOSING STICK \u00B7 CLEAR', 44, iy + 70, `900 11px ${SERIF}`, '#f6f1e3');
+  state.hotspots.push({ x: 44, y: iy + 22, w: 236, h: 34, action: 'clear', label: 'composing stick — clear the spaces' });
+  drawTrayBottle(ctx, 330, iy + 20, state.power);
+  text(ctx, `INK BOTTLE \u00B7 PEEK \u00B7 ${state.power}/5 LEFT`, 330, iy + 70, `900 11px ${SERIF}`, '#f6f1e3');
+  state.hotspots.push({ x: 330, y: iy + 16, w: 120, h: 40, action: 'peek', label: 'ink bottle — peek at the card (1 ink)' });
+  text(ctx, 'Click an object to use it \u2014', 560, iy + 36, `italic 400 13px ${SERIF}`, '#f6f1e3');
+  text(ctx, 'the stick clears \u00B7 the bottle peeks.', 560, iy + 56, `italic 400 13px ${SERIF}`, '#f6f1e3');
+
+  // Right column: THE CARD.
+  const rx = 860, rw = 396;
+  const cy0 = 220, ch = 212;
+  rr(ctx, rx, cy0, rw, ch, 10);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = RULE;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  const setCount = line.set.filter(Boolean).length;
+  text(ctx, 'THE CARD', rx + 18, cy0 + 28, `900 16px ${SERIF}`, INK);
+  text(ctx, `${setCount} / ${line.readings.length} set \u00B7 ${value} each`, rx + rw - 18, cy0 + 28, `700 14px ${SERIF}`, RED, 'right');
+  line.readings.forEach((r, i) => {
+    const ry = cy0 + 46 + i * 58;
+    ctx.beginPath();
+    ctx.arc(rx + 34, ry + 12, 13, 0, Math.PI * 2);
+    ctx.fillStyle = line.set[i] ? RED : INK;
+    ctx.fill();
+    text(ctx, String(i + 1), rx + 34, ry + 17, `900 14px ${SERIF}`, CREAM, 'center');
+    text(ctx, `\u201C${r.clue}\u201D`, rx + 56, ry + 8, `italic 400 17px ${SERIF}`, INK);
+    if (line.set[i]) {
+      text(ctx, `${r.chunks.length} WORD${r.chunks.length > 1 ? 'S' : ''}   ${r.chunks.join(' ')}`,
+        rx + 56, ry + 32, `700 13px ${SERIF}`, MUTED);
+      drawStamp(ctx, rx + rw - 52, ry + 16, 'SET', -8);
+    } else if (state.peekReveal && state.peekReveal.readingIdx === i) {
+      text(ctx, `${r.chunks.length} WORD${r.chunks.length > 1 ? 'S' : ''}   ${r.chunks.join(' ')}`,
+        rx + 56, ry + 32, `700 13px ${SERIF}`, RED);
+    } else {
+      text(ctx, `${r.chunks.length} WORD${r.chunks.length > 1 ? 'S' : ''}   \u00B7 \u00B7 \u00B7`,
+        rx + 56, ry + 32, `700 13px ${SERIF}`, MUTED);
+    }
+    if (i < line.readings.length - 1) {
+      ctx.strokeStyle = RULE;
+      ctx.beginPath(); ctx.moveTo(rx + 18, ry + 46); ctx.lineTo(rx + rw - 18, ry + 46); ctx.stroke();
+    }
   });
-  // Buttons.
-  [['RUN AGAIN', 'R', 'new-run'], ['SAME SEED', 'S', 'same-seed'], ['MENU', 'ESC', 'menu']].forEach(([label, key, action], i) => {
-    const x = 420 + i * 180, y = 700;
-    panel(ctx, x, y, 160, 44, i === 0 ? RED : TEAL, GOLD, 2);
-    text(ctx, '▸ ' + label, x + 80, y + 23, 15, '#f7efdb', 800, 'center');
-    state.hotspots.push({ x, y, w: 160, h: 44, action, label });
-  });
-  grain(ctx, W, H, 1740);
-  vignette(ctx, W, H);
+
+  // PRESS LOG.
+  const ly = 446, lh = 120;
+  rr(ctx, rx, ly, rw, lh, 10);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = RULE;
+  ctx.stroke();
+  text(ctx, 'PRESS LOG', rx + 18, ly + 28, `900 16px ${SERIF}`, INK);
+  if (state.log.length === 0) {
+    text(ctx, 'Nothing pressed yet tonight.', rx + 18, ly + 60, `italic 400 14px ${SERIF}`, MUTED);
+  } else {
+    state.log.slice(0, 3).forEach((e, i) => {
+      const ey = ly + 52 + i * 30;
+      const col = e.kind === 'set' || e.kind === 'stray' ? GREEN : e.kind === 'short' ? RED : MUTED;
+      text(ctx, e.text, rx + 18, ey, `400 14px ${SERIF}`, INK);
+      text(ctx, e.pts, rx + rw - 18, ey, `700 14px ${SERIF}`, col, 'right');
+      if (i < 2) {
+        ctx.strokeStyle = RULE;
+        ctx.beginPath(); ctx.moveTo(rx + 18, ey + 8); ctx.lineTo(rx + rw - 18, ey + 8); ctx.stroke();
+      }
+    });
+  }
+
+  // EARLIER TONIGHT.
+  const ey0 = 580, eh = 122;
+  rr(ctx, rx, ey0, rw, eh, 10);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = RULE;
+  ctx.stroke();
+  text(ctx, 'EARLIER TONIGHT', rx + 18, ey0 + 28, `900 16px ${SERIF}`, INK);
+  const done = state.lines.map((l, i) => ({ l, i })).filter((o) => o.l.cleared).reverse();
+  if (done.length === 0) {
+    text(ctx, 'No line cleared yet.', rx + 18, ey0 + 60, `italic 400 14px ${SERIF}`, MUTED);
+  } else {
+    done.slice(0, 4).forEach((o, k) => {
+      const yy = ey0 + 52 + k * 22;
+      text(ctx, `${romanAct(o.i)}-${o.i % 3 + 1}`, rx + 18, yy, `700 13px ${SERIF}`, MUTED);
+      text(ctx, o.l.str, rx + 62, yy, `900 15px ${SERIF}`, INK);
+      const sw = ctx.measureText(o.l.str).width;
+      text(ctx, o.l.readings[1].chunks.join(' '), rx + 62 + sw + 12, yy, `400 13px ${SERIF}`, MUTED);
+      text(ctx, `+${o.l.score}`, rx + rw - 18, yy, `700 14px ${SERIF}`, GREEN, 'right');
+    });
+  }
+
+  if (state.showRules) drawRulesOverlay(ctx, state);
 }
 
-export function fmtTime(sec) {
-  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
-  return m + ':' + String(s).padStart(2, '0');
-}
-
-// ---- cover poster: a peak-action gameplay frame staged as a poster ----
-export function drawCover(ctx, state, t) {
-  state.hotspots = [];
-  drawPlay(ctx, state, t);
-  // Poster overlay: ONE thesis block — the headline plus a single subline
-  // merged into the same ribbon ("4 CLICKS = 1 PERFECT PLATE"). It sits
-  // over the galley counter's empty top band (y 352-424), clear of the
-  // order tickets above it and of every station below it.
-  panel(ctx, 360, 336, 560, 64, 'rgba(29,42,74,0.94)', GOLD, 3);
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
-  ctx.font = '900 46px Arial Black, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 12; ctx.strokeStyle = '#1d2a4a';
-  ctx.strokeText('ROLLING BOIL! ×8', W / 2, 362);
-  ctx.fillStyle = GOLD; ctx.fillText('ROLLING BOIL! ×8', W / 2, 362);
-  ctx.restore();
-  text(ctx, '4 CLICKS = 1 PERFECT PLATE', W / 2, 390, 12, '#f7efdb', 800, 'center');
-  // Bottom poster band: the volume strip (no seed — the seed lives in
-  // the hints bar below it) plus the inventory strip and four stat
-  // panels fed by the run's own totals, not by invented numbers.
-  ctx.fillStyle = NAVY; ctx.fillRect(0, 694, W, 72);
-  ctx.fillStyle = GOLD; ctx.fillRect(0, 694, W, 3);
-  text(ctx, '7 LEGS · 16 DISHES · 20 INGREDIENTS · 8 STATIONS · 5 RUSHES · 11 PASSENGERS · 18 REFITS · 20 FEATS', W / 2, 710, 13, GOLD, 800, 'center');
-  drawInventory(ctx, state, 16, 720, 380, true);
-  const stats = [['SCORE', state.score.toLocaleString('en-US')], ['PLATES SERVED', String(state.plates)], ['STREAK · PLATES', String(state.bestStreak)], ['PERFECT PLATES', String(state.perfectPlates)]];
-  stats.forEach(([label, val], i) => {
-    const x = 412 + i * 213;
-    panel(ctx, x, 720, 205, 40, TEAL, GOLD, 2);
-    text(ctx, label, x + 102, 731, 10, '#bcd0e8', 800, 'center');
-    text(ctx, val, x + 102, 750, 19, GOLD, 800, 'center');
-  });
-}
-
-// ---- dispatcher ----
-export function render(ctx, state, t) {
-  state.hotspots = [];
-  ctx.clearRect(0, 0, W, H);
-  if (state.screen === 'title') drawTitle(ctx, state, t);
-  else if (state.screen === 'play') drawPlay(ctx, state, t);
-  else if (state.screen === 'refit') drawRefit(ctx, state, t);
-  else if (state.screen === 'results') drawResults(ctx, state);
-  else drawTitle(ctx, state, t);
-  if (state.overlay === 'book') drawBookOverlay(ctx, state);
-  if (state.overlay === 'howto') drawHowtoOverlay(ctx, state);
-}
-
-export function drawBookOverlay(ctx, state) {
-  ctx.fillStyle = 'rgba(20,10,40,0.6)'; ctx.fillRect(0, 0, W, H);
-  panel(ctx, 190, 80, 900, 640);
-  text(ctx, 'RECIPE BOOK — ALL 16 DISHES', 640, 116, 26, INK, 800, 'center');
-  DISHES.forEach((d, i) => {
-    const x = 220 + (i % 4) * 220, y = 140 + Math.floor(i / 4) * 140;
-    rr(ctx, x, y, 200, 132, 10); ctx.fillStyle = '#fff8ea'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    drawDishIcon(ctx, d.id, x + 100, y + 42, 0.9);
-    text(ctx, d.name, x + 100, y + 80, 13, INK, 800, 'center');
-    text(ctx, d.station + ' · ' + d.chops + ' CHOPS · ' + d.cook + 's · ' + d.points + ' PTS', x + 100, y + 98, 10, '#6a5a44', 800, 'center');
-    // Short names, narrow Georgia, split over two lines so the whole
-    // plate order fits inside the card.
-    const shortName = (ing) => (ing === 'paper' ? 'PAPER' : ing === 'noodle' ? 'NOODLE' : ingredientName(ing));
-    const seq = d.plate.map(shortName);
-    ctx.save();
-    ctx.font = '700 9px Georgia, "Times New Roman", serif'; ctx.fillStyle = RED; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('PLATE: ' + seq.slice(0, 3).join(' → '), x + 100, y + 112);
-    if (seq.length > 3) ctx.fillText(seq.slice(3).join(' → '), x + 100, y + 124);
-    ctx.restore();
-  });
-  text(ctx, 'CLICK ANYWHERE TO CLOSE · ' + state.dishesServed.length + '/16 SERVED', 640, 700, 13, INK, 800, 'center');
-  state.hotspots.push({ x: 0, y: 0, w: W, h: H, action: 'close-overlay', label: 'Close the recipe book' });
-}
-
-export function drawHowtoOverlay(ctx, state) {
-  ctx.fillStyle = 'rgba(20,10,40,0.6)'; ctx.fillRect(0, 0, W, H);
-  panel(ctx, 290, 120, 700, 560);
-  text(ctx, 'HOW TO PLAY', 640, 160, 30, INK, 800, 'center');
-  const lines = [
-    '1. CLICK A TICKET on the order board to take an order.',
-    '2. CHOP on the chopping board (click, or Space).',
-    '3. COOK at the right station: POT, GRILL, WOK or DRIP.',
-    '4. PLATE by clicking the ingredient bowls IN ORDER.',
-    '5. SERVE at the pass (click, or Enter) before the timer runs out.',
-    '',
-    'Perfect plates raise the car mood and your combo.',
-    'Consecutive perfect serves raise ROLLING BOIL ×1 → ×8.',
-    'A walkout resets the combo and drops the mood.',
-    'The LADLE serves soup. The GOLDEN TICKET unlocks the VIP table —',
-    'the critic pays triple. Lose if mood hits 0 or 6 guests walk out.',
-    '',
-    'Win: reach Sài Gòn after leg 7 with the car still smiling.',
+function drawRulesOverlay(ctx, state) {
+  ctx.fillStyle = 'rgba(23,21,15,0.45)';
+  ctx.fillRect(0, 0, W, H);
+  const x = 340, y = 90, w = 600, h = 560;
+  rr(ctx, x, y, w, h, 12);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, 'HOW TO PLAY', x + 28, y + 44, `900 24px ${SERIF}`, INK);
+  const steps = [
+    '1. Each line arrives solid, its letters set in place for good.',
+    '2. Work the gaps: click between two letters to slip a space in,',
+    '    click again to pull it back out.',
+    '3. Watch the marks: each chunk is flagged \u2713 word or not a word.',
+    '4. PRINT once the line spells an answer on the card. One print',
+    '    costs one drop of ink.',
+    '5. Finish the card before the ink runs dry. Three acts, nine lines.',
   ];
-  ctx.save();
-  ctx.font = '700 16px Georgia, serif'; ctx.fillStyle = INK; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
-  lines.forEach((l, i) => ctx.fillText(l, 320, 196 + i * 30));
-  ctx.restore();
-  text(ctx, 'CLICK ANYWHERE TO CLOSE', 640, 650, 13, INK, 800, 'center');
-  state.hotspots.push({ x: 0, y: 0, w: W, h: H, action: 'close-overlay', label: 'Close How to Play' });
+  steps.forEach((s, i) => text(ctx, s, x + 28, y + 84 + i * 24, `400 15px ${SERIF}`, INK));
+  text(ctx, 'CONTROLS', x + 28, y + 268, `900 15px ${SERIF}`, RED);
+  text(ctx, 'click a gap \u00B7 \u2190 \u2192 move \u00B7 Space space in / out \u00B7 Enter print', x + 28, y + 294, `400 15px ${SERIF}`, INK);
+  text(ctx, 'H peek \u00B7 \u232B clear \u00B7 ? rules \u00B7 M mute \u00B7 or click the press, ink pot & type case', x + 28, y + 318, `400 15px ${SERIF}`, INK);
+  text(ctx, 'SCORING', x + 28, y + 356, `900 15px ${SERIF}`, RED);
+  const rows = [
+    ['A reading set on the card', '+100 / 150 / 200 by act'],
+    ['A stray reading, off the card', '+25'],
+    ['Ink left in the pot', '+40'],
+    ['A clean night: card cleared, no misprint', '+50'],
+    ['Misprint: a chunk that is no word', '\u22121 ink'],
+  ];
+  rows.forEach((r, i) => {
+    text(ctx, r[0], x + 28, y + 384 + i * 26, `400 15px ${SERIF}`, INK);
+    text(ctx, r[1], x + w - 28, y + 384 + i * 26, `700 15px ${SERIF}`, INK, 'right');
+  });
+  text(ctx, 'Press ? or Esc to close', x + w / 2, y + h - 24, `italic 400 14px ${SERIF}`, MUTED, 'center');
+  state.hotspots.push({ x, y, w, h, action: 'close-rules', label: 'close rules' });
 }
 
-// ---- signature overlay: the ROLLING BOIL mechanic, isolated mid-flow ----
-export function drawSignatureOverlay(ctx, state) {
-  // Everything lives where nothing it must not cover sits: the state
-  // panel across the window sky, the click chain + headline over the
-  // counter's empty top band, the ladder in the gap right of the
-  // inventory. The dialogue strip, the plating strip and the inventory
-  // strip stay uncovered.
-  // Mai remembers — as a 2-row state panel, from the run's own numbers.
-  panel(ctx, 16, 74, 700, 56, CREAM, RED, 3);
-  text(ctx, 'MAI REMEMBERS', 36, 90, 11, RED);
-  text(ctx, 'STREAK ' + state.bestStreak + ' PLATES · CRITIC VERDICT ' + (state.dialogueMemory.criticServed ? '★★★' : '—'), 36, 108, 14, INK, 800, 'left');
-  text(ctx, 'LAST SERVED: ' + (state.lastServed || '—') + ' · TIP PAID: ' + (state.lastTipPaid ? 'YES' : 'NO'), 36, 126, 12, '#6a5a44', 800, 'left');
-  // The click chain, named with its numbers — the point-and-click thesis.
-  panel(ctx, 240, 322, 800, 34, NAVY, GOLD, 3);
-  text(ctx, 'CLICK: CHOP ×3 → LADLE → PLATE ×5 → SERVE', 640, 340, 19, '#f7efdb', 800, 'center');
-  // Giant combo meter in the middle of the scene, above the stations.
+// ---- TITLE --------------------------------------------------------------
+
+function drawTitle(ctx, state) {
+  drawPaper(ctx);
+  state.hotspots = [];
+  const cs = state.caseStats;
+  const filedCount = cs.filed.size;
+
+  // Left column.
+  text(ctx, 'A WORD GAME OF MOVING SPACES', 28, 66, `900 19px ${SERIF}`, RED);
+  text(ctx, 'CLEAVE', 24, 196, `900 118px ${SERIF}`, INK);
+  text(ctx, '...it splits apart \u2014 and holds together.', 28, 236, `italic 900 36px ${SERIF}`, RED);
+  text(ctx, 'The type is set and never moves. Only the spaces do. Every line', 28, 276, `400 20px ${SERIF}`, INK);
+  text(ctx, 'hides more than one meaning.', 28, 302, `400 20px ${SERIF}`, INK);
+
+  // Demo box: ONE LINE, THREE READINGS (NOWHERE).
+  const dx = 28, dy = 322, dw = 620, dh = 206;
+  rr(ctx, dx, dy, dw, dh, 10);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, 'ONE LINE, THREE READINGS', dx + 18, dy + 28, `900 14px ${SERIF}`, MUTED);
+  const demo = [
+    { gaps: [], quote: '\u201CNo place at all\u201D' },
+    { gaps: [2], quote: '\u201CRight here, right now\u201D' },
+    { gaps: [1], quote: '\u201CNot in any place\u201D' },
+  ];
+  demo.forEach((row, i) => {
+    const ry = dy + 52 + i * 52;
+    const gaps = new Array(6).fill(false);
+    row.gaps.forEach((g) => { gaps[g] = true; });
+    // Mini tiles, left-aligned inside the box.
+    let total = 7 * 30 + row.gaps.length * 12 + (6 - row.gaps.length) * 5;
+    let x = dx + 18;
+    for (let j = 0; j < 7; j++) {
+      const grad = ctx.createLinearGradient(0, ry, 0, ry + 34);
+      grad.addColorStop(0, TILE_TOP);
+      grad.addColorStop(1, TILE_BOT);
+      rr(ctx, x, ry, 30, 34, 4);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      text(ctx, 'NOWHERE'[j], x + 15, ry + 24, `900 19px ${SERIF}`, CREAM, 'center');
+      x += 30 + (gaps[j] ? 12 : 5);
+      if (j === 2 && row.gaps.includes(2) || j === 1 && row.gaps.includes(1)) {
+        // red cursor tick in the spaced gap
+        ctx.fillStyle = RED;
+        ctx.fillRect(x - 12 + 3, ry - 2, 3, 38);
+      }
+    }
+    text(ctx, row.quote, dx + 18 + total + 22, ry + 24, `italic 400 17px ${SERIF}`, INK);
+  });
+
+  // Elias peeks in from the corner of the demo box — the Master Printer
+  // himself, checking the night's first line.
+  drawEliasBust(ctx, 594, 428);
+
+  // START + night.
+  const sy = 548;
+  const sb = drawButton(ctx, state, 28, sy, 330, 58, "START TONIGHT'S RUN", 'light', 'Enter');
+  state.hotspots.push({ ...sb, action: 'start', label: 'start' });
+  text(ctx, `NIGHT No. ${state.nightNo}`, 380, sy + 24, `900 18px ${SERIF}`, INK);
+  text(ctx, `replay it any time with ?seed=${state.seed}`, 380, sy + 48, `400 14px ${SERIF}`, MUTED);
+  text(ctx, 'in the address', 380, sy + 68, `400 14px ${SERIF}`, MUTED);
+
+  // Type case.
+  const tx0 = 28, ty0 = 630, tw = 620, th = 96;
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 20; ctx.shadowOffsetY = 6;
-  ctx.font = '900 56px Arial Black, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 12; ctx.strokeStyle = '#1d2a4a';
-  ctx.strokeText('ROLLING BOIL! ×8', W / 2, 388);
-  ctx.fillStyle = GOLD; ctx.fillText('ROLLING BOIL! ×8', W / 2, 388);
+  ctx.setLineDash([6, 5]);
+  rr(ctx, tx0, ty0, tw, th, 8);
+  ctx.strokeStyle = '#a08c5a';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
   ctx.restore();
-  text(ctx, 'COMBO ×8 (MAX) — 8 PERFECT PLATES IN A ROW, EVERY PLATE AFTER PAYS ×8', W / 2, 420, 13, '#fff3c4', 800, 'center');
-  // Combo ladder: ×1 to ×8 with the current rung lit, in the gap right
-  // of the inventory strip (the play frame's own status line is hidden
-  // in signature mode so the ladder owns that row).
-  for (let i = 1; i <= 8; i++) {
-    const x = 560 + (i - 1) * 68;
-    rr(ctx, x, 704, 62, 36, 8);
-    ctx.fillStyle = i <= state.combo ? (i === 8 ? RED : GOLD) : '#d8cdb2'; ctx.fill();
-    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
-    text(ctx, '×' + i, x + 31, 723, 16, i <= state.combo ? (i === 8 ? '#f7efdb' : INK) : '#6a5a44', 800, 'center');
+  text(ctx, 'YOUR TYPE CASE', tx0 + 16, ty0 + 26, `900 13px ${SERIF}`, '#a08c5a');
+  const bestRank = (() => {
+    const s = cs.best;
+    if (s >= 3800) return 'Master Printer';
+    if (s >= 3000) return 'Senior Printer';
+    if (s >= 2200) return 'Journeyman Printer';
+    if (s >= 1400) return 'Apprentice Printer';
+    return 'Novice Printer';
+  })();
+  text(ctx, `${filedCount} of ${READINGS_TOTAL} readings filed`, tx0 + 16, ty0 + 56, `900 20px ${SERIF}`, INK);
+  const fw = ctx.measureText(`${filedCount} of ${READINGS_TOTAL} readings filed`).width;
+  text(ctx, `${cs.nights} nights   best ${num(cs.best)} \u00B7 ${bestRank}`, tx0 + 16 + fw + 22, ty0 + 56, `400 16px ${SERIF}`, MUTED);
+  const examples = [...cs.filed].slice(0, 4).join('  \u00B7  ');
+  text(ctx, `\u00B7 ${examples}`, tx0 + 16, ty0 + 82, `400 14px ${SERIF}`, MUTED);
+
+  // Right column: HOW TO PLAY.
+  const hx = 692, hy = 40, hw = 564, hh = 720;
+  rr(ctx, hx, hy, hw, hh, 12);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, 'HOW TO PLAY', hx + 26, hy + 46, `900 26px ${SERIF}`, INK);
+  const steps = [
+    ['1.', 'Each line arrives solid, its letters set in place for good.'],
+    ['2.', 'Work the gaps: click between two letters to slip a space in,'],
+    ['', 'click again to pull it back out.'],
+    ['3.', 'Watch the marks: each chunk is flagged \u2713 word or not a word'],
+    ['', 'as you go.'],
+    ['4.', 'PRINT once the line spells an answer on the card. One print'],
+    ['', 'costs one drop of ink.'],
+    ['5.', 'Finish the card before the ink runs dry. Three acts, nine'],
+    ['', 'lines a night.'],
+  ];
+  steps.forEach((s, i) => {
+    text(ctx, s[0], hx + 26, hy + 84 + i * 26, `900 16px ${SERIF}`, RED);
+    text(ctx, s[1], hx + 52, hy + 84 + i * 26, `400 16px ${SERIF}`, INK);
+  });
+  const cy = hy + 84 + steps.length * 26 + 18;
+  text(ctx, 'CONTROLS', hx + 26, cy, `900 16px ${SERIF}`, RED);
+  const controls = [
+    ['click a gap', '\u2190 \u2192 move', 'Space space in / out'],
+    ['Enter print', 'H peek', '\u232B clear', '? rules', 'M mute'],
+  ];
+  controls.forEach((row, i) => {
+    let x = hx + 26;
+    row.forEach((c) => {
+      ctx.font = `700 13px ${SERIF}`;
+      const w = ctx.measureText(c).width + 16;
+      rr(ctx, x, cy + 12 + i * 30, w, 22, 4);
+      ctx.fillStyle = '#e9dfbe';
+      ctx.fill();
+      text(ctx, c, x + 8, cy + 28 + i * 30, `700 13px ${SERIF}`, INK);
+      x += w + 8;
+    });
+  });
+  const sy2 = cy + 12 + controls.length * 30 + 22;
+  text(ctx, 'SCORING', hx + 26, sy2, `900 16px ${SERIF}`, RED);
+  const rows = [
+    ['A reading set on the card', '+100 / 150 / 200 by act'],
+    ['A stray reading, off the card', '+25'],
+    ['Ink left in the pot', '+40'],
+    ['A clean night: card cleared, no misprint', '+50'],
+    ['Misprint: a chunk that is no word', '\u22121 ink'],
+  ];
+  rows.forEach((r, i) => {
+    const yy = sy2 + 30 + i * 30;
+    text(ctx, r[0], hx + 26, yy, `400 16px ${SERIF}`, INK);
+    text(ctx, r[1], hx + hw - 26, yy, `700 16px ${SERIF}`, INK, 'right');
+    if (i < rows.length - 1) {
+      ctx.strokeStyle = RULE;
+      ctx.beginPath(); ctx.moveTo(hx + 26, yy + 10); ctx.lineTo(hx + hw - 26, yy + 10); ctx.stroke();
+    }
+  });
+  const fy = sy2 + 30 + rows.length * 30 + 14;
+  text(ctx, 'Nine lines. Three acts. One night.', hx + 26, fy, `italic 400 16px ${SERIF}`, MUTED);
+  text(ctx, `Best possible night: ${num(MAX_SCORE)}.`, hx + 26, fy + 26, `italic 400 16px ${SERIF}`, MUTED);
+}
+
+// ---- RESULTS ------------------------------------------------------------
+
+function drawResults(ctx, state) {
+  drawPaper(ctx);
+  state.hotspots = [];
+  const cleared = linesCleared(state);
+  const saved = powerSaved(state);
+  const fresh = newInCase(state);
+
+  text(ctx, "THE NIGHT'S PRINT RUN", 28, 62, `900 19px ${SERIF}`, RED);
+  text(ctx, `NIGHT No. ${state.nightNo}`, 28, 90, `400 16px ${SERIF}`, MUTED);
+  text(ctx, num(state.score), 24, 216, `900 116px ${SERIF}`, INK);
+  text(ctx, rank(state), 28, 262, `italic 900 40px ${SERIF}`, RED);
+  text(ctx, `of ${num(state.maxScore)} possible`, 28, 292, `400 18px ${SERIF}`, MUTED);
+  if (state.gameOver === 'out-of-ink') {
+    text(ctx, 'The ink ran dry \u2014 the night ends here.', 28, 320, `italic 400 16px ${SERIF}`, RED);
   }
+
+  // Six stat boxes.
+  const stats = [
+    [`${state.readingsSet} / ${state.readingsTotal}`, 'READINGS SET'],
+    [`${cleared} / 9`, 'LINES CLEARED'],
+    [`${state.strays.length}`, 'STRAYS FOUND'],
+    [`${state.shorts}`, 'MISPRINTS'],
+    [`${saved}`, 'INK SAVED'],
+    [`+${fresh}`, 'NEW IN YOUR CASE'],
+  ];
+  const bx0 = 28, by0 = 340, bw2 = 186, bh2 = 78, bgap = 12;
+  stats.forEach((s, i) => {
+    const col = i % 3, row = Math.floor(i / 3);
+    const x = bx0 + col * (bw2 + bgap);
+    const y = by0 + row * (bh2 + bgap);
+    rr(ctx, x, y, bw2, bh2, 8);
+    ctx.fillStyle = PANEL;
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    text(ctx, s[0], x + 16, y + 36, `900 26px ${SERIF}`, INK);
+    text(ctx, s[1], x + 16, y + 60, `700 12px ${SERIF}`, MUTED);
+  });
+
+  // Strays box.
+  const sx = 28, sy = 528, sw = 582, sh = 74;
+  ctx.save();
+  ctx.setLineDash([6, 5]);
+  rr(ctx, sx, sy, sw, sh, 8);
+  ctx.strokeStyle = '#a08c5a';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
+  text(ctx, 'STRAYS: READINGS NOBODY ASKED FOR', sx + 16, sy + 26, `900 13px ${SERIF}`, '#a08c5a');
+  text(ctx, state.strays.length ? state.strays.map((s) => s.text).join('  \u00B7  ') : '\u2014 none tonight \u2014',
+    sx + 16, sy + 54, `900 17px ${SERIF}`, INK);
+
+  // Copy result.
+  const cx0 = 28, cy0 = 622, cw = 440, ch = 44;
+  rr(ctx, cx0, cy0, cw, ch, 6);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = RULE;
+  ctx.stroke();
+  text(ctx, copyResultText(state), cx0 + 12, cy0 + 27, `400 13px ${SERIF}`, INK);
+  const cb = drawButton(ctx, state, 470, cy0, 140, 44, 'COPY RESULT', 'copy', null);
+  state.hotspots.push({ ...cb, action: 'copy', label: 'copy result' });
+  if (state.copyNote) text(ctx, state.copyNote, 470, cy0 + 64, `700 13px ${SERIF}`, GREEN);
+
+  // New night / title.
+  const ny = 690;
+  const nb = drawButton(ctx, state, 28, ny, 190, 52, 'NEW NIGHT', 'light', 'Enter');
+  state.hotspots.push({ ...nb, action: 'new-night', label: 'new night' });
+  const tb = drawButton(ctx, state, 230, ny, 130, 52, 'TITLE', 'peek', 'T');
+  state.hotspots.push({ ...tb, action: 'title', label: 'title' });
+
+  // Elias signs off the night.
+  const signoff = state.gameOver === 'out-of-ink'
+    ? 'ELIAS: The ink ran dry \u2014 tomorrow we print again.'
+    : 'ELIAS: A clean night\u2019s work \u2014 every space in its place.';
+  text(ctx, signoff, 28, 772, `italic 400 15px ${SERIF}`, MUTED);
+
+  // Right: EVERY LINE OF THE NIGHT.
+  const rx = 656, ry = 40, rw = 600, rh = 720;
+  rr(ctx, rx, ry, rw, rh, 12);
+  ctx.fillStyle = PANEL;
+  ctx.fill();
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  text(ctx, 'EVERY LINE OF THE NIGHT', rx + 24, ry + 40, `900 20px ${SERIF}`, INK);
+  let y = ry + 66;
+  const clueX = rx + 290; // fixed clue column: splits vary in width
+  state.lines.forEach((l, i) => {
+    const value = POINTS_BY_ACT[Math.floor(i / 3)];
+    const got = l.set.filter(Boolean).length;
+    // First row: roman + whole string + clue of reading 1.
+    text(ctx, romanAct(i), rx + 24, y + 6, `900 15px ${SERIF}`, MUTED);
+    text(ctx, l.str, rx + 56, y + 6, `900 17px ${SERIF}`, INK);
+    text(ctx, l.readings[0].clue, clueX, y + 6, `italic 400 14px ${SERIF}`, MUTED);
+    text(ctx, `${got}/${l.readings.length}`, rx + rw - 90, y + 6, `700 15px ${SERIF}`, INK, 'right');
+    text(ctx, `+${l.score}`, rx + rw - 24, y + 6, `700 15px ${SERIF}`, GREEN, 'right');
+    y += 24;
+    l.readings.slice(1).forEach((r, j) => {
+      const idx = j + 1;
+      const isSet = l.set[idx];
+      const split = r.chunks.join(' ');
+      if (isSet) {
+        text(ctx, split, rx + 56, y + 6, `900 17px ${SERIF}`, INK);
+      } else {
+        text(ctx, split, rx + 56, y + 6, `900 17px ${SERIF}`, RED);
+        const w = ctx.measureText(split).width;
+        ctx.strokeStyle = RED;
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(rx + 56, y + 1); ctx.lineTo(rx + 56 + w, y + 1); ctx.stroke();
+      }
+      text(ctx, r.clue, clueX, y + 6, `italic 400 14px ${SERIF}`, MUTED);
+      y += 24;
+    });
+    y += 10;
+    if (i < 8) {
+      ctx.strokeStyle = RULE;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(rx + 24, y - 18); ctx.lineTo(rx + rw - 24, y - 18); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  });
+}
+
+export function render(ctx, state, t) {
+  ctx.save();
+  if (state.screen === 'title') drawTitle(ctx, state);
+  else if (state.screen === 'results') drawResults(ctx, state);
+  else drawPlay(ctx, state);
+  ctx.restore();
+}
+
+export function hotspotAt(state, x, y) {
+  for (let i = state.hotspots.length - 1; i >= 0; i--) {
+    const h = state.hotspots[i];
+    if (x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) return h;
+  }
+  return null;
 }
