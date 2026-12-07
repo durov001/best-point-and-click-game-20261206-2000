@@ -1,38 +1,31 @@
-/* ROLLING BOIL — style.css: page chrome only. The game itself is painted
-   on the canvas (render.js); this file just centers it on a dark navy
-   backdrop and keeps the tooltip and status line accessible. */
-html, body {
-  margin: 0; height: 100%; overflow: hidden;
-  background: #1d2a4a;
-}
-body {
-  display: flex; align-items: center; justify-content: center;
-}
-#game {
-  width: min(100vw, 160vh);
-  height: min(100vh, 62.5vw);
-  display: block; touch-action: none;
-  box-shadow: 0 0 60px rgba(0, 0, 0, 0.6);
-  background: #f2762e;
-}
-#game:focus-visible {
-  outline: 4px solid #f2a81d; outline-offset: 4px;
+/* CLEAVE — bright paper. The canvas is the game; the page just frames it. */
+html, body { margin: 0; padding: 0; background: #e9e2cf; }
+body { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+canvas#game {
+  display: block;
+  width: min(1280px, 100vw);
+  height: auto;
+  background: #f6f1e3;
+  box-shadow: 0 10px 40px rgba(23, 21, 15, 0.25);
 }
 #tooltip {
   display: none;
-  position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
-  background: #f7efdb; color: #1d2a4a;
-  border: 2px solid #1d2a4a; border-radius: 8px;
-  padding: 6px 14px;
-  font: 700 13px Georgia, "Times New Roman", serif;
-  pointer-events: none; z-index: 10; max-width: 80vw;
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  background: #17150f;
+  color: #f6f1e3;
+  font: 700 14px Georgia, serif;
+  padding: 6px 12px;
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 10;
 }
 #status {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap;
-}
-#testout {
-  position: fixed; left: 0; top: 0; z-index: 20;
-  background: #fff; color: #000; font-size: 10px;
-  max-width: 50vw; max-height: 40vh; overflow: auto;
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
