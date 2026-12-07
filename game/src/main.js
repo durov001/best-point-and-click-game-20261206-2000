@@ -1,153 +1,165 @@
 // CLEAVE — main.js
-// One job: boot the game, run the render loop, and wire the modules
-// together. Shot mode (?shot=...) renders one frozen frame for
-// screenshots; autotest mode (?autotest=win|lose) drives the real game
-// with scripted actions and reports the result into the DOM for the
-// headless play-test. No game logic lives here — state.js owns it,
-// render.js paints it, input.js drives it.
+// The game's front door: it boots the canvas, picks a mode from the URL,
+// and hands control to the right driver. Three modes exist. Plain play
+// runs the live loop (render + hover glow, one animation frame at a time).
+// ?shot=... freezes one staged frame for screenshots. ?autotest=win|lose
+// plays the real game with scripted moves and writes the verdict into the
+// page as #testout, so the headless harness can read it. The rules
+// themselves live in state.js, the painting in render.js, the pointer and
+// keyboard in input.js — this file only wires them together.
 
-import { SEED_DEFAULT, VIEW_W, VIEW_H } from './config.js';
-import { createRun, beginNight, setGapsFor, light, peek, toggleGap } from './state.js';
-import { render, W, H } from './render.js';
+import { SEED_DEFAULT, VIEW_H, VIEW_W } from './config.js';
+import { beginNight, createRun, light, peek, setGapsFor, toggleGap } from './state.js';
+import { H, W, render } from './render.js';
 import { setupInput } from './input.js';
 import { applyShot } from './shots.js';
 
+const query = new URLSearchParams(location.search);
+const seed = Number(query.get('seed') || SEED_DEFAULT) || SEED_DEFAULT;
+const shotName = query.get('shot');
+const autotestKind = query.get('autotest');
+
 const canvas = document.getElementById('game');
-const statusEl = document.getElementById('status');
-const tooltipEl = document.getElementById('tooltip');
-canvas.width = VIEW_W; canvas.height = VIEW_H;
+const statusBox = document.getElementById('status');
+const tooltipBox = document.getElementById('tooltip');
+canvas.width = VIEW_W;
+canvas.height = VIEW_H;
 const ctx = canvas.getContext('2d');
 
-const params = new URLSearchParams(location.search);
-const seed = Number(params.get('seed') || SEED_DEFAULT) || SEED_DEFAULT;
-const shot = params.get('shot');
-const autotest = params.get('autotest');
-
 const state = createRun(seed);
-const input = setupInput(canvas, state, statusEl);
+const input = setupInput(canvas, state, statusBox);
 
-if (shot) {
-  applyShot(state, shot, seed);
-  // Frozen frame: deterministic — no clock, no animation phase.
+const mode = shotName ? 'shot' : autotestKind ? 'autotest' : 'live';
+if (mode === 'shot') {
+  applyShot(state, shotName, seed);
+  // A frozen frame: no clock, no animation phase, fully deterministic.
   render(ctx, state, 0);
-  document.title = 'CLEAVE — shot ' + shot + ' ready';
-} else if (autotest) {
-  runAutotest(autotest);
+  document.title = `CLEAVE — shot ${shotName} ready`;
+} else if (mode === 'autotest') {
+  runAutotest(autotestKind);
 } else {
   state.screen = 'title';
-  function frame(now) {
+  const frame = (now) => {
     render(ctx, state, now / 1000);
     drawHover(ctx, state, input);
     requestAnimationFrame(frame);
-  }
+  };
   requestAnimationFrame(frame);
 }
 
-// Hover glow + tooltip: the cursor says what answers back.
+// Hover glow + tooltip: the shape under the cursor says what answers back.
 function drawHover(ctx, state, input) {
-  const h = input.hover;
-  if (!h || state.screen === 'title') return;
+  const hovered = input.hover;
+  if (!hovered || state.screen === 'title') return;
   ctx.save();
-  ctx.strokeStyle = '#b3271e'; ctx.lineWidth = 3;
+  ctx.strokeStyle = '#b3271e';
+  ctx.lineWidth = 3;
   ctx.setLineDash([8, 6]);
-  ctx.strokeRect(h.x - 3, h.y - 3, h.w + 6, h.h + 6);
+  ctx.strokeRect(hovered.x - 3, hovered.y - 3, hovered.w + 6, hovered.h + 6);
   ctx.restore();
-  if (input.hoverLabel && tooltipEl) {
-    tooltipEl.style.display = 'block';
-    tooltipEl.textContent = input.hoverLabel;
-  } else if (tooltipEl) tooltipEl.style.display = 'none';
+  if (!tooltipBox) return;
+  const label = input.hoverLabel;
+  tooltipBox.style.display = label ? 'block' : 'none';
+  if (label) tooltipBox.textContent = label;
 }
 
-// ---- headless play-test: drive the real game with scripted actions ----
+// ---- headless play-test -------------------------------------------------
+// Every step runs against the real game; a step's return value becomes its
+// recorded result, a throw becomes its recorded error. The report shape is
+// fixed — the harness reads kind, steps, ok and final out of #testout.
 function runAutotest(kind) {
-  const out = { kind, steps: [], ok: false };
-  const step = (name, fn) => {
-    try { const r = fn(); out.steps.push({ name, result: String(r === undefined ? 'ok' : r) }); }
-    catch (e) { out.steps.push({ name, error: String(e && e.message) }); }
+  const report = { kind, steps: [], ok: false };
+  const fresh = () => { Object.assign(state, createRun(seed)); };
+
+  const runStep = (name, fn) => {
+    try {
+      const value = fn();
+      report.steps.push({ name, result: String(value === undefined ? 'ok' : value) });
+    } catch (err) {
+      report.steps.push({ name, error: String(err && err.message) });
+    }
   };
+
   if (kind === 'lose') {
-    step('new-run', () => { beginNight(state); });
-    step('five-shorts', () => {
+    runStep('new-run', () => beginNight(state));
+    runStep('five-shorts', () => {
       for (let i = 0; i < 5; i++) {
         state.gaps = new Array(6).fill(false);
         state.gaps[3] = true; // NOWH | ERE — not words
         light(state);
       }
-      return 'screen=' + state.screen + ' gameOver=' + state.gameOver + ' score=' + state.score + ' shorts=' + state.shorts;
+      return `screen=${state.screen} gameOver=${state.gameOver} score=${state.score} shorts=${state.shorts}`;
     });
-    out.ok = state.screen === 'results' && state.gameOver === 'out-of-ink' && state.score === 0;
-    out.final = { score: state.score, shorts: state.shorts, readingsSet: state.readingsSet };
+    report.ok = state.screen === 'results' && state.gameOver === 'out-of-ink' && state.score === 0;
+    report.final = { score: state.score, shorts: state.shorts, readingsSet: state.readingsSet };
   } else {
-    // Win path: the SAME real play the progress shot is staged from —
+    // The win path is the SAME real play the progress shot stages from:
     // every reading on every line, no shorts, no peeks.
-    step('perfect-night', () => {
+    const playPerfectNight = () => {
       beginNight(state);
       for (let i = 0; i < 9; i++) {
         const line = state.lines[i];
-        for (const r of line.readings) { setGapsFor(state, r); light(state); }
+        for (const reading of line.readings) { setGapsFor(state, reading); light(state); }
       }
-      return 'screen=' + state.screen + ' gameOver=' + state.gameOver + ' score=' + state.score;
-    });
-    step('stray-pays-25', () => {
-      const run = createRun(seed);
-      Object.assign(state, run);
+      return `screen=${state.screen} gameOver=${state.gameOver} score=${state.score}`;
+    };
+    runStep('perfect-night', playPerfectNight);
+    runStep('stray-pays-25', () => {
+      fresh();
       beginNight(state);
       state.lineIndex = 1;
       const line = state.lines[1]; // SOMEDAY
       state.gaps = new Array(line.str.length - 1).fill(false);
-      state.gaps[1] = true; state.gaps[3] = true; // SO | ME | DAY
-      const r = light(state);
-      return r + ' score=' + state.score + ' strays=' + state.strays.length;
+      state.gaps[1] = true;
+      state.gaps[3] = true; // SO | ME | DAY
+      const outcome = light(state);
+      return `${outcome} score=${state.score} strays=${state.strays.length}`;
     });
-    step('peek-costs-1-ink', () => {
-      const run = createRun(seed);
-      Object.assign(state, run);
+    runStep('peek-costs-1-ink', () => {
+      fresh();
       beginNight(state);
       const before = state.power;
-      const r = peek(state);
-      return r + ' powerBefore=' + before + ' powerAfter=' + state.power + ' reveal=' + JSON.stringify(state.peekReveal);
+      const outcome = peek(state);
+      return `${outcome} powerBefore=${before} powerAfter=${state.power} reveal=${JSON.stringify(state.peekReveal)}`;
     });
-    step('short-costs-1-ink', () => {
-      const run = createRun(seed);
-      Object.assign(state, run);
+    runStep('short-costs-1-ink', () => {
+      fresh();
       beginNight(state);
       state.gaps = new Array(6).fill(false);
       state.gaps[3] = true; // NOWH | ERE
-      const r = light(state);
-      return r + ' power=' + state.power + ' shorts=' + state.shorts;
+      const outcome = light(state);
+      return `${outcome} power=${state.power} shorts=${state.shorts}`;
     });
-    step('toggle-gap', () => {
-      const run = createRun(seed);
-      Object.assign(state, run);
+    runStep('toggle-gap', () => {
+      fresh();
       beginNight(state);
       toggleGap(state, 3);
-      const on = state.gaps[3];
+      const wasOn = state.gaps[3];
       toggleGap(state, 3);
-      return 'on=' + on + ' off=' + state.gaps[3];
+      return `on=${wasOn} off=${state.gaps[3]}`;
     });
-    // Re-run the perfect night so `final` reports the winning run.
-    step('perfect-night-again', () => {
-      const run = createRun(seed);
-      Object.assign(state, run);
-      beginNight(state);
-      for (let i = 0; i < 9; i++) {
-        const line = state.lines[i];
-        for (const r of line.readings) { setGapsFor(state, r); light(state); }
-      }
-      return 'score=' + state.score;
+    // Play the perfect night once more so `final` reports the winning run.
+    runStep('perfect-night-again', () => {
+      fresh();
+      playPerfectNight();
+      return `score=${state.score}`;
     });
-    out.ok = state.screen === 'results' && state.gameOver === 'win' && state.score === 4400
+    report.ok = state.screen === 'results' && state.gameOver === 'win' && state.score === 4400
       && state.readingsSet === 20;
-    out.final = {
-      score: state.score, maxScore: state.maxScore, readingsSet: state.readingsSet + '/20',
-      linesCleared: state.lines.filter((l) => l.cleared).length + '/9',
-      strays: state.strays.length, shorts: state.shorts,
-      inkSaved: state.lines.reduce((s, l) => s + (l.cleared ? l.powerLeft : 0), 0),
+    report.final = {
+      score: state.score,
+      maxScore: state.maxScore,
+      readingsSet: `${state.readingsSet}/20`,
+      linesCleared: `${state.lines.filter((l) => l.cleared).length}/9`,
+      strays: state.strays.length,
+      shorts: state.shorts,
+      inkSaved: state.lines.reduce((sum, l) => sum + (l.cleared ? l.powerLeft : 0), 0),
     };
   }
+
   const pre = document.createElement('pre');
   pre.id = 'testout';
-  pre.textContent = JSON.stringify(out, null, 2);
+  pre.textContent = JSON.stringify(report, null, 2);
   document.body.appendChild(pre);
-  document.title = 'AUTOTEST ' + (out.ok ? 'PASS' : 'FAIL') + ' ' + kind;
+  document.title = `AUTOTEST ${report.ok ? 'PASS' : 'FAIL'} ${kind}`;
 }

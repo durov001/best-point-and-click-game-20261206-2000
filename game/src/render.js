@@ -1,102 +1,153 @@
 // CLEAVE — render.js
-// Paints every screen on one 1280x800 canvas: title, play, results.
-// Bright white paper: cream paper, black letter tiles, one red accent.
-// No flat boxes or circles as final art: tiles carry a vertical gradient
-// and soft shadow, panels carry bezier flourishes and ruled paper lines,
-// stamps are rotated with a double rule. Every corner carries real numbers.
+// Every screen the player sees is painted here, on a single 1280x800
+// canvas: the title, the play table, and the night's results. The look is
+// bright paper — cream sheets, black letter tiles, a single red accent.
+// The art rule throughout: nothing flat. Tiles get a vertical gradient plus
+// a soft drop shadow, panels get ruled lines and bezier flourishes, stamps
+// sit rotated inside a double rule. Numbers live everywhere on purpose.
 
 import {
-  VIEW_W, VIEW_H, LINES, WORDS, POWER_MAX, POINTS_BY_ACT, TWIST,
-  READINGS_TOTAL, MAX_SCORE, ACT_NAMES,
+  ACT_NAMES,
+  LINES,
+  MAX_SCORE,
+  POINTS_BY_ACT,
+  POWER_MAX,
+  READINGS_TOTAL,
+  TWIST,
+  VIEW_H,
+  VIEW_W,
+  WORDS,
 } from './config.js';
 import {
-  currentLine, chunksOf, lineValue, actOf, linesCleared, powerSaved,
-  newInCase, rank, romanAct, copyResultText, gapsForReading,
+  actOf,
+  chunksOf,
+  copyResultText,
+  currentLine,
+  gapsForReading,
+  linesCleared,
+  lineValue,
+  newInCase,
+  powerSaved,
+  rank,
+  romanAct,
 } from './state.js';
 
 export const W = VIEW_W;
 export const H = VIEW_H;
 
-const PAPER = '#f6f1e3';
-const PAPER_DK = '#ece1bd';
-const PANEL = '#fbf7ea';
-const INK = '#17150f';
-const TILE_TOP = '#2b251b';
-const TILE_BOT = '#14110c';
-const RED = '#b3271e';
-const GREEN = '#2e7d32';
-const MUTED = '#6b6252';
-const RULE = '#d8cdae';
-const CREAM = '#f6f1e3';
+// One palette table, destructured into the short names the painters use.
+// The values are the look of the game — cream paper, near-black ink and
+// tiles, a single printer's red — so they live in exactly one place.
+const {
+  paper: PAPER,
+  paperDark: PAPER_DK,
+  panel: PANEL,
+  ink: INK,
+  tileTop: TILE_TOP,
+  tileBottom: TILE_BOT,
+  red: RED,
+  green: GREEN,
+  muted: MUTED,
+  rule: RULE,
+  cream: CREAM,
+} = {
+  paper: '#f6f1e3',
+  paperDark: '#ece1bd',
+  panel: '#fbf7ea',
+  ink: '#17150f',
+  tileTop: '#2b251b',
+  tileBottom: '#14110c',
+  red: '#b3271e',
+  green: '#2e7d32',
+  muted: '#6b6252',
+  rule: '#d8cdae',
+  cream: '#f6f1e3',
+};
 
 const SERIF = 'Georgia, "Times New Roman", serif';
 
+// Rounded rectangle path (no fill/stroke — the caller picks those).
+// The four corners are walked in order, each arcTo turning one of them.
 function rr(ctx, x, y, w, h, r) {
+  const turns = [
+    [x + w, y, x + w, y + h],
+    [x + w, y + h, x, y + h],
+    [x, y + h, x, y],
+    [x, y, x + w, y],
+  ];
   ctx.beginPath();
   ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  for (const [ax, ay, bx, by] of turns) ctx.arcTo(ax, ay, bx, by, r);
   ctx.closePath();
 }
 
-function text(ctx, s, x, y, font, color, align = 'left', baseline = 'alphabetic') {
+// One line of text with its style set in full, so no caller leaks state.
+function text(ctx, s, x, y, font, color, align, baseline) {
   ctx.font = font;
   ctx.fillStyle = color;
-  ctx.textAlign = align;
-  ctx.textBaseline = baseline;
+  ctx.textAlign = align ?? 'left';
+  ctx.textBaseline = baseline ?? 'alphabetic';
   ctx.fillText(s, x, y);
 }
 
-function num(n) { return n.toLocaleString('en-US'); }
+// Thousands-separated integer, US style: 4310 -> "4,310".
+function num(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
-// Paper backdrop: cream with a faint ruled line and a bezier flourish.
+// Cream backdrop: faint ruled lines down the sheet, plus a thin red
+// bezier curl in the top-left and bottom-right corners.
 function drawPaper(ctx) {
   ctx.fillStyle = PAPER;
   ctx.fillRect(0, 0, W, H);
+  // The ruling: one path, one stroke — every line the same faint ink.
   ctx.strokeStyle = 'rgba(23,21,15,0.05)';
   ctx.lineWidth = 1;
-  for (let y = 120; y < H; y += 96) {
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-  }
-  // Corner flourishes: thin red bezier curls, top-left and bottom-right.
+  ctx.beginPath();
+  for (let y = 120; y < H; y += 96) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+  // The corner curls, drawn as a mirrored pair.
+  const curl = (flip) => {
+    const sx = flip ? -1 : 1;
+    const sy = flip ? -1 : 1;
+    const ox = flip ? W : 0;
+    const oy = flip ? H : 0;
+    ctx.beginPath();
+    ctx.moveTo(ox + sx * 14, oy + sy * 44);
+    ctx.bezierCurveTo(ox + sx * 40, oy + sy * 14, ox + sx * 90, oy + sy * 22, ox + sx * 118, oy + sy * 10);
+    ctx.stroke();
+  };
   ctx.strokeStyle = 'rgba(179,39,30,0.35)';
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(14, 44);
-  ctx.bezierCurveTo(40, 14, 90, 22, 118, 10);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(W - 14, H - 44);
-  ctx.bezierCurveTo(W - 40, H - 14, W - 90, H - 22, W - 118, H - 10);
-  ctx.stroke();
+  curl(false);
+  curl(true);
 }
 
+// The black top bar: CLEAVE logo, night + act, line pill, score.
 function drawHeader(ctx, state) {
   ctx.fillStyle = INK;
   ctx.fillRect(0, 0, W, 54);
-  // Logo: red C + cream LEAVE
-  text(ctx, 'C', 28, 40, `900 34px ${SERIF}`, RED);
-  const cw = ctx.measureText('C').width;
-  text(ctx, 'LEAVE', 28 + cw, 40, `900 34px ${SERIF}`, CREAM);
-  const logoW = cw + ctx.measureText('LEAVE').width;
-  const line = currentLine(state);
   const act = actOf(state.lineIndex);
-  text(ctx, `NIGHT No. ${state.nightNo}`, 28 + logoW + 36, 36, `700 17px ${SERIF}`, CREAM);
-  const n1 = ctx.measureText(`NIGHT No. ${state.nightNo}`).width;
-  text(ctx, `ACT ${['I', 'II', 'III'][act - 1]} \u00B7 ${ACT_NAMES[act - 1]}`,
-    28 + logoW + 36 + n1 + 26, 36, `700 17px ${SERIF}`, '#d8cdae');
-  // Line pill
+  const numerals = 'I II III'.split(' ');
+  // Logo, laid out left to right with a running cursor.
+  const logoFont = `900 34px ${SERIF}`;
+  let cursor = 28;
+  text(ctx, 'C', cursor, 40, logoFont, RED);
+  cursor += ctx.measureText('C').width;
+  text(ctx, 'LEAVE', cursor, 40, logoFont, CREAM);
+  cursor += ctx.measureText('LEAVE').width + 36;
+  const nightLabel = `NIGHT No. ${state.nightNo}`;
+  text(ctx, nightLabel, cursor, 36, `700 17px ${SERIF}`, CREAM);
+  cursor += ctx.measureText(nightLabel).width + 26;
+  text(ctx, `ACT ${numerals[act - 1]} \u00B7 ${ACT_NAMES[act - 1]}`, cursor, 36, `700 17px ${SERIF}`, RULE);
+  // Line pill, pinned 300px from the right edge.
   const pill = `LINE ${state.lineIndex + 1} / 9`;
   ctx.font = `700 16px ${SERIF}`;
-  const pw = ctx.measureText(pill).width + 28;
-  const px = W - 300;
-  rr(ctx, px, 12, pw, 30, 6);
+  const pillW = ctx.measureText(pill).width + 28;
+  const pillX = W - 300;
+  rr(ctx, pillX, 12, pillW, 30, 6);
   ctx.fillStyle = PAPER;
   ctx.fill();
-  text(ctx, pill, px + pw / 2, 33, `700 16px ${SERIF}`, INK, 'center', 'middle');
-  text(ctx, 'SCORE', W - 168, 36, `700 15px ${SERIF}`, '#d8cdae');
+  text(ctx, pill, pillX + pillW / 2, 33, `700 16px ${SERIF}`, INK, 'center', 'middle');
+  text(ctx, 'SCORE', W - 168, 36, `700 15px ${SERIF}`, RULE);
   text(ctx, num(state.score), W - 108, 37, `900 24px ${SERIF}`, CREAM);
 }
 
@@ -169,67 +220,76 @@ function drawTiles(ctx, state, str, gaps, x0, y, tileW, tileH, fontPx, opts = {}
       x += tileW + gw;
     }
   }
-  // Chunk spans for word marks.
+  // Chunk spans for the word marks: one span per space-separated chunk.
   const spans = [];
   let start = 0;
-  for (let i = 0; i < gaps.length; i++) {
-    if (gaps[i]) {
-      spans.push({ chunk: str.slice(start, i + 1), x0: tiles[start].x, x1: tiles[i].x + tiles[i].w });
-      start = i + 1;
-    }
-  }
-  spans.push({ chunk: str.slice(start), x0: tiles[start].x, x1: tiles[tiles.length - 1].x + tiles[tiles.length - 1].w });
+  const closeSpan = (end) => {
+    spans.push({ chunk: str.slice(start, end + 1), x0: tiles[start].x, x1: tiles[end].x + tiles[end].w });
+    start = end + 1;
+  };
+  for (let i = 0; i < gaps.length; i++) if (gaps[i]) closeSpan(i);
+  closeSpan(tiles.length - 1);
   return { tiles, spans, total };
 }
 
+// Green rule + "✓ WORD" under each real word; red "✗ NOT A WORD" under the rest.
 function drawWordMarks(ctx, spans, y) {
   for (const s of spans) {
-    const cx = (s.x0 + s.x1) / 2;
-    const ok = WORDS.has(s.chunk);
-    if (ok) {
-      ctx.strokeStyle = GREEN;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(s.x0 + 4, y);
-      ctx.lineTo(s.x1 - 4, y);
-      ctx.stroke();
-      text(ctx, '\u2713 WORD', cx, y + 22, `700 14px ${SERIF}`, GREEN, 'center');
-    } else {
-      text(ctx, '\u2717 NOT A WORD', cx, y + 22, `700 12px ${SERIF}`, RED, 'center');
+    const middle = (s.x0 + s.x1) / 2;
+    const labelY = y + 22;
+    if (!WORDS.has(s.chunk)) {
+      text(ctx, '\u2717 NOT A WORD', middle, labelY, `700 12px ${SERIF}`, RED, 'center');
+      continue;
     }
+    ctx.strokeStyle = GREEN;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(s.x0 + 4, y);
+    ctx.lineTo(s.x1 - 4, y);
+    ctx.stroke();
+    text(ctx, '\u2713 WORD', middle, labelY, `700 14px ${SERIF}`, GREEN, 'center');
   }
 }
 
+// A rotated rubber stamp: double red rule, bold red capitals.
 function drawStamp(ctx, x, y, label, angle = -6) {
+  const stampFont = `900 22px ${SERIF}`;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate((angle * Math.PI) / 180);
-  ctx.font = `900 22px ${SERIF}`;
-  const w = ctx.measureText(label).width + 28;
+  ctx.font = stampFont;
+  const halfW = (ctx.measureText(label).width + 28) / 2;
+  const outer = { x: -halfW, y: -19, w: halfW * 2, h: 38, r: 6 };
+  const inner = { x: -halfW + 4, y: -15, w: halfW * 2 - 8, h: 30, r: 4 };
   ctx.strokeStyle = RED;
   ctx.lineWidth = 3;
-  rr(ctx, -w / 2, -19, w, 38, 6);
+  rr(ctx, outer.x, outer.y, outer.w, outer.h, outer.r);
   ctx.stroke();
   ctx.strokeStyle = 'rgba(179,39,30,0.5)';
   ctx.lineWidth = 1;
-  rr(ctx, -w / 2 + 4, -15, w - 8, 30, 4);
+  rr(ctx, inner.x, inner.y, inner.w, inner.h, inner.r);
   ctx.stroke();
-  text(ctx, label, 0, 7, `900 22px ${SERIF}`, RED, 'center', 'middle');
+  text(ctx, label, 0, 7, stampFont, RED, 'center', 'middle');
   ctx.restore();
 }
 
+// A labelled button with an optional keyboard chip at its right end.
+// 'light' is the red PRINT button (greyed when the ink is gone); every
+// other kind is a cream panel button with an ink outline.
 function drawButton(ctx, state, x, y, w, h, label, kind, kbd) {
-  const disabled = kind === 'light' && state.power <= 0;
-  if (kind === 'light') {
+  const isLight = kind === 'light';
+  const outOfInk = isLight && state.power <= 0;
+  const labelFont = isLight ? `900 20px ${SERIF}` : (kind === 'copy' ? `900 16px ${SERIF}` : `900 18px ${SERIF}`);
+  const labelX = x + (isLight ? 18 : 16);
+  if (isLight) {
     ctx.save();
     ctx.shadowColor = 'rgba(179,39,30,0.4)';
     ctx.shadowBlur = 8;
     ctx.shadowOffsetY = 3;
     rr(ctx, x, y, w, h, 8);
-    ctx.fillStyle = disabled ? '#9a938a' : RED;
+    ctx.fillStyle = outOfInk ? '#9a938a' : RED;
     ctx.fill();
     ctx.restore();
-    text(ctx, label, x + 18, y + h / 2 + 1, `900 20px ${SERIF}`, CREAM, 'left', 'middle');
   } else {
     rr(ctx, x, y, w, h, 8);
     ctx.fillStyle = PANEL;
@@ -237,17 +297,16 @@ function drawButton(ctx, state, x, y, w, h, label, kind, kbd) {
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2;
     ctx.stroke();
-    text(ctx, label, x + 16, y + h / 2 + 1, kind === 'copy' ? `900 16px ${SERIF}` : `900 18px ${SERIF}`, INK, 'left', 'middle');
   }
-  if (kbd) {
-    ctx.font = `700 12px ${SERIF}`;
-    const kw = ctx.measureText(kbd).width + 12;
-    rr(ctx, x + w - kw - 10, y + h / 2 - 10, kw, 20, 4);
-    ctx.fillStyle = kind === 'light' ? 'rgba(246,241,227,0.25)' : '#e9dfbe';
-    ctx.fill();
-    text(ctx, kbd, x + w - kw / 2 - 10, y + h / 2 + 1, `700 12px ${SERIF}`,
-      kind === 'light' ? CREAM : MUTED, 'center', 'middle');
-  }
+  text(ctx, label, labelX, y + h / 2 + 1, labelFont, isLight ? CREAM : INK, 'left', 'middle');
+  if (!kbd) return { x, y, w, h };
+  ctx.font = `700 12px ${SERIF}`;
+  const chipW = ctx.measureText(kbd).width + 12;
+  const chipX = x + w - chipW - 10;
+  rr(ctx, chipX, y + h / 2 - 10, chipW, 20, 4);
+  ctx.fillStyle = isLight ? 'rgba(246,241,227,0.25)' : '#e9dfbe';
+  ctx.fill();
+  text(ctx, kbd, chipX + chipW / 2, y + h / 2 + 1, `700 12px ${SERIF}`, isLight ? CREAM : MUTED, 'center', 'middle');
   return { x, y, w, h };
 }
 
